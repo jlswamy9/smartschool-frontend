@@ -1,0 +1,111 @@
+const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '');
+const API_ROOT = `${API_BASE_URL}/v1/api`;
+const TOKEN_KEY = 'smartschool-lite-token';
+
+let accessToken = '';
+
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export function setAccessToken(token: string, remember = true) {
+  accessToken = token;
+  sessionStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(TOKEN_KEY);
+  if (token) {
+    (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
+  }
+}
+
+export function getAccessToken() {
+  if (!accessToken) accessToken = sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || '';
+  return accessToken;
+}
+
+async function request<T>(path: string, options: RequestInit = {}, authenticated = true): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  if (authenticated) {
+    const token = getAccessToken();
+    if (!token) throw new ApiError('Your session has expired. Please sign in again.', 401);
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_ROOT}${path}`, { ...options, headers });
+  } catch (error) {
+    throw new ApiError(error instanceof Error ? error.message : 'Unable to reach the SmartSchool API.', 0);
+  }
+
+  if (!response.ok) {
+    const responseText = await response.text();
+    let message = responseText;
+    try {
+      const body = JSON.parse(responseText) as { message?: unknown; error?: unknown };
+      const details = body.message || body.error;
+      message = typeof details === 'string' ? details : details ? JSON.stringify(details) : responseText;
+    } catch {
+      // Use the response text when the server does not return JSON.
+    }
+    throw new ApiError(message || `Request failed (${response.status}).`, response.status);
+  }
+  if (response.status === 204) return undefined as T;
+  if (response.headers.get('content-type')?.includes('application/json')) return response.json() as Promise<T>;
+  return response.blob() as Promise<T>;
+}
+
+const json = (value: unknown): RequestInit => ({ body: JSON.stringify(value) });
+const idPath = (id: string) => encodeURIComponent(id);
+
+export const api = {
+  login: (email: string, password: string) => request<{ token: string }>('/auth/login', { method: 'POST', ...json({ email, password }) }, false),
+  createStaffUser: (email: string, password: string, role: string) => request('/auth/users', { method: 'POST', ...json({ email, password, role }) }),
+  listStudents: (query: { q?: string; className?: string; status?: string; page?: number; size?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (query.q) params.set('q', query.q);
+    if (query.className) params.set('class', query.className);
+    if (query.status) params.set('status', query.status.toLowerCase());
+    if (query.page) params.set('page', String(query.page));
+    if (query.size) params.set('size', String(query.size));
+    const search = params.toString();
+    return request<unknown>(`/students${search ? `?${search}` : ''}`);
+  },
+  getStudent: (id: string) => request<unknown>(`/students/${idPath(id)}`),
+  createStudent: (student: Record<string, unknown>) => request<unknown>('/students', { method: 'POST', ...json(student) }),
+  updateStudent: (id: string, student: Record<string, unknown>) => request<unknown>(`/students/${idPath(id)}`, { method: 'PUT', ...json(student) }),
+  updateStudentStatus: (id: string, status: string) => request<unknown>(`/students/${idPath(id)}/status`, { method: 'PATCH', ...json({ status: status.toLowerCase() }) }),
+  listStudentDocuments: (id: string) => request<unknown>(`/students/${idPath(id)}/documents`),
+  uploadStudentDocument: (id: string, docType: string, file: File) => {
+    const form = new FormData();
+    form.append('docType', docType);
+    form.append('file', file);
+    return request<unknown>(`/students/${idPath(id)}/documents`, { method: 'POST', body: form });
+  },
+  downloadStudentDocument: (studentId: string, documentId: string) => request<Blob>(`/students/${idPath(studentId)}/documents/${idPath(documentId)}/content`),
+  listFeeStructures: () => request<unknown>('/fees/structures'),
+  createFeeStructure: (structure: Record<string, unknown>) => request<unknown>('/fees/structures', { method: 'POST', ...json(structure) }),
+  updateFeeStructure: (id: string, structure: Record<string, unknown>) => request<unknown>(`/fees/structures/${idPath(id)}`, { method: 'PUT', ...json(structure) }),
+  generateFeeDue: (due: Record<string, unknown>) => request<unknown>('/fees/due/generate', { method: 'POST', ...json(due) }),
+  listFeeDues: (query: { studentId?: string; className?: string; status?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (query.studentId) params.set('student_id', query.studentId);
+    if (query.className) params.set('class', query.className);
+    if (query.status) params.set('status', query.status.toLowerCase());
+    const search = params.toString();
+    return request<unknown>(`/fees/dues${search ? `?${search}` : ''}`);
+  },
+  createPayment: (payment: Record<string, unknown>) => request<unknown>('/fees/payments', { method: 'POST', ...json(payment) }),
+  listDuePayments: (dueId: string) => request<unknown>(`/fees/dues/${idPath(dueId)}/payments`),
+  getPayment: (id: string) => request<unknown>(`/fees/payments/${idPath(id)}`),
+  updatePayment: (id: string, payment: Record<string, unknown>) => request<unknown>(`/fees/payments/${idPath(id)}`, { method: 'PUT', ...json(payment) }),
+  deletePayment: (id: string) => request<void>(`/fees/payments/${idPath(id)}`, { method: 'DELETE' }),
+  downloadPaymentReceipt: (id: string) => request<Blob>(`/fees/payments/${idPath(id)}/receipt`),
+  getFeeSummary: (from: string, to: string) => {
+    const params = new URLSearchParams({ from, to });
+    return request<unknown>(`/dashboard/fees-summary?${params.toString()}`);
+  },
+};

@@ -1,29 +1,29 @@
 # SmartSchool Lite
 
-A mobile-first school administration frontend for student onboarding and fee collection. The current build is a standalone demo: it uses local sample data and browser storage, and is ready to connect to the SmartSchool Lite API when available.
+A mobile-first school administration frontend for student onboarding and fee collection, integrated with the SmartSchool Lite API.
 
 ## Run locally
 
-```bash
-npm install
-npm start
-```
+1. Copy `.env.example` to `.env.local`.
+2. Set `REACT_APP_API_BASE_URL` to the backend origin (for example, `http://localhost:8080`).
+3. Start the frontend:
 
-The app opens at [http://localhost:3000](http://localhost:3000). Any non-empty email and password work in the demo sign-in form.
+   ```bash
+   npm install
+   npm start
+   ```
 
-## Included workflows
+The frontend calls the API under `/v1/api`. Sign in with an account configured in the backend. The backend must allow browser requests from the frontend origin (CORS).
 
-- School dashboard with student, admissions, and fee collection summaries
-- Searchable and filterable student directory, student profiles, admission status review, and CSV export
-- Four-step student onboarding with a locally saved draft, duplicate warning, optional document upload, and compressed image previews
-- Class fee structures, fee due generation, partial or full payment recording, and printable receipts
-- Responsive navigation and browser-local persistence for demo changes
+## API workflows
 
-## Demo data and API integration
+- Login obtains a JWT, which is sent as a bearer token. “Remember this device” stores the token across browser restarts; otherwise it is limited to the current session.
+- Students are loaded from the paginated student endpoint and searched/filtered through the API. Create and update admissions, verify/approve/reject status, upload files, inspect student details, and download documents use the collection’s student routes.
+- Fee structures are listed, created, and updated through the API. Fee dues are listed and generated for approved students one student at a time using their class structure.
+- Payments are recorded against a due, student payment history is loaded from the due payment endpoint, and the receipt PDF can be downloaded from the backend.
+- The dashboard fee metrics use the fee summary endpoint; payment and due lists provide totals when the summary response does not include those values.
 
-Student, fee, and payment changes are saved in `localStorage` on the current browser. Admission drafts are also saved locally so they can be resumed on the same device. File selection and image previews are local only; uploads are not sent to storage, and demo sign-in does not authenticate with a server. No API or background sync is configured yet.
-
-Replace the demo state and sign-in handler in `src/App.tsx` with the API contracts from the SmartSchool Lite PRD before using this app with real school data.
+The backend base URL defaults to `http://localhost:8080`. Restart the development server after changing `.env.local`.
 
 ## Validate
 

@@ -1,4 +1,5 @@
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ApiError, api, getAccessToken, setAccessToken } from './api';
 import './App.css';
 
 type Status = 'Approved' | 'Pending' | 'Verified' | 'Rejected';
@@ -54,58 +55,169 @@ type SchoolData = {
 };
 type Page = 'Dashboard' | 'Students' | 'Fee structures' | 'Fee dues';
 
-const initialData: SchoolData = {
-  students: [
-    { id: 's1', admissionNo: 'SSL-2025-0001', firstName: 'Aarav', lastName: 'Sharma', dob: '2017-08-12', gender: 'Male', className: '3', section: 'A', parentName: 'Rohan Sharma', parentPhone: '98765 43210', address: 'Banjara Hills, Hyderabad', admissionYear: 2025, status: 'Approved', photo: 'AS', documents: ['Birth certificate', 'Aadhaar card'] },
-    { id: 's2', admissionNo: 'SSL-2025-0002', firstName: 'Ananya', lastName: 'Reddy', dob: '2018-01-24', gender: 'Female', className: '2', section: 'A', parentName: 'Kavya Reddy', parentPhone: '98480 12345', address: 'Jubilee Hills, Hyderabad', admissionYear: 2025, status: 'Approved', photo: 'AR', documents: ['Birth certificate', 'Photo'] },
-    { id: 's3', admissionNo: 'SSL-2025-0003', firstName: 'Vihaan', lastName: 'Patel', dob: '2016-11-03', gender: 'Male', className: '4', section: 'B', parentName: 'Mihir Patel', parentPhone: '99887 65432', address: 'Madhapur, Hyderabad', admissionYear: 2025, status: 'Pending', photo: 'VP', documents: ['Birth certificate'] },
-    { id: 's4', admissionNo: 'SSL-2025-0004', firstName: 'Diya', lastName: 'Kumar', dob: '2018-05-16', gender: 'Female', className: '2', section: 'B', parentName: 'Neha Kumar', parentPhone: '97001 23456', address: 'Kondapur, Hyderabad', admissionYear: 2025, status: 'Verified', photo: 'DK', documents: ['Birth certificate', 'Transfer certificate'] },
-    { id: 's5', admissionNo: 'SSL-2025-0005', firstName: 'Reyansh', lastName: 'Gupta', dob: '2015-03-08', gender: 'Male', className: '5', section: 'A', parentName: 'Priya Gupta', parentPhone: '98490 76543', address: 'Gachibowli, Hyderabad', admissionYear: 2025, status: 'Approved', photo: 'RG', documents: ['Birth certificate', 'Aadhaar card'] },
-    { id: 's6', admissionNo: 'SSL-2025-0006', firstName: 'Saanvi', lastName: 'Rao', dob: '2017-06-29', gender: 'Female', className: '3', section: 'A', parentName: 'Arjun Rao', parentPhone: '90102 33445', address: 'Miyapur, Hyderabad', admissionYear: 2025, status: 'Rejected', photo: 'SR', documents: ['Birth certificate'] },
-  ],
-  structures: [
-    { id: 'f1', className: '2', cycle: 'Monthly', components: [{ name: 'Tuition fee', amount: 3500 }, { name: 'Transport', amount: 800 }, { name: 'Activities', amount: 400 }], effectiveFrom: '2025-04-01' },
-    { id: 'f2', className: '3', cycle: 'Monthly', components: [{ name: 'Tuition fee', amount: 4000 }, { name: 'Transport', amount: 900 }, { name: 'Activities', amount: 500 }], effectiveFrom: '2025-04-01' },
-    { id: 'f3', className: '4', cycle: 'Monthly', components: [{ name: 'Tuition fee', amount: 4500 }, { name: 'Transport', amount: 900 }], effectiveFrom: '2025-04-01' },
-    { id: 'f4', className: '5', cycle: 'Monthly', components: [{ name: 'Tuition fee', amount: 5000 }, { name: 'Transport', amount: 1000 }], effectiveFrom: '2025-04-01' },
-  ],
-  dues: [
-    { id: 'd1', studentId: 's1', structureId: 'f2', amount: 5400, paid: 5400, dueDate: '2025-11-10', cycle: 'Nov 2025' },
-    { id: 'd2', studentId: 's2', structureId: 'f1', amount: 4700, paid: 2500, dueDate: '2025-11-10', cycle: 'Nov 2025' },
-    { id: 'd3', studentId: 's3', structureId: 'f3', amount: 5400, paid: 0, dueDate: '2025-11-10', cycle: 'Nov 2025' },
-    { id: 'd4', studentId: 's4', structureId: 'f1', amount: 4700, paid: 4700, dueDate: '2025-11-10', cycle: 'Nov 2025' },
-    { id: 'd5', studentId: 's5', structureId: 'f4', amount: 6000, paid: 0, dueDate: '2025-11-10', cycle: 'Nov 2025' },
-    { id: 'd6', studentId: 's6', structureId: 'f2', amount: 5400, paid: 3000, dueDate: '2025-11-10', cycle: 'Nov 2025' },
-  ],
-  payments: [
-    { id: 'p1', dueId: 'd1', studentId: 's1', amount: 5400, date: '2025-11-04', mode: 'UPI', reference: 'UPI-458291', receiptNo: 'R-2025-000121', remarks: 'Paid in full' },
-    { id: 'p2', dueId: 'd2', studentId: 's2', amount: 2500, date: '2025-11-05', mode: 'Cash', reference: '', receiptNo: 'R-2025-000122', remarks: 'First installment' },
-    { id: 'p3', dueId: 'd4', studentId: 's4', amount: 4700, date: '2025-11-06', mode: 'Bank transfer', reference: 'NEFT-89120', receiptNo: 'R-2025-000123', remarks: 'Paid in full' },
-    { id: 'p4', dueId: 'd6', studentId: 's6', amount: 3000, date: '2025-11-07', mode: 'UPI', reference: 'UPI-872610', receiptNo: 'R-2025-000124', remarks: 'Part payment' },
-  ],
-};
-
-const dataKey = 'smartschool-lite-data';
 const draftKey = 'smartschool-lite-student-draft';
 
 function loadData(): SchoolData {
-  try {
-    const saved = localStorage.getItem(dataKey);
-    if (!saved) return initialData;
-    const parsed: SchoolData = JSON.parse(saved);
-    if (!Array.isArray(parsed.students) || !Array.isArray(parsed.dues) || !Array.isArray(parsed.payments) || !Array.isArray(parsed.structures)) {
-      throw new Error('Saved school data has an unexpected format.');
-    }
-    return parsed;
-  } catch (error) {
-    console.error('Unable to load saved school data; showing the sample workspace instead.', error);
-    return initialData;
-  }
+  return { students: [], structures: [], dues: [], payments: [] };
 }
 
 const money = (amount: number) => `₹${amount.toLocaleString('en-IN')}`;
-const today = () => new Date().toLocaleDateString('en-CA');
+const today = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
 const fullName = (student: Student) => `${student.firstName} ${student.lastName}`;
+
+type ApiRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): ApiRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as ApiRecord : {};
+}
+
+function getValue(record: ApiRecord, ...keys: string[]): unknown {
+  for (const key of keys) {
+    if (record[key] !== undefined && record[key] !== null) return record[key];
+  }
+  return undefined;
+}
+
+function asText(value: unknown, fallback = ''): string {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
+}
+
+function asAmount(value: unknown): number {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function recordsFrom(value: unknown, keys: string[] = []): ApiRecord[] {
+  if (Array.isArray(value)) return value.map(asRecord);
+  const record = asRecord(value);
+  for (const key of [...keys, 'items', 'results', 'data']) {
+    const items = record[key];
+    if (Array.isArray(items)) return items.map(asRecord);
+    if (items && typeof items === 'object') {
+      const nested = recordsFrom(items, keys);
+      if (nested.length) return nested;
+    }
+  }
+  return [];
+}
+
+function recordFrom(value: unknown, ...keys: string[]): ApiRecord {
+  let record = asRecord(value);
+  for (let depth = 0; depth < 4; depth += 1) {
+    let nestedRecord: ApiRecord | null = null;
+    for (const key of [...keys, 'data']) {
+      const nested = record[key];
+      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+        nestedRecord = nested as ApiRecord;
+        break;
+      }
+    }
+    if (!nestedRecord) break;
+    record = nestedRecord;
+  }
+  return record;
+}
+
+function mapStudent(value: unknown): Student {
+  const record = asRecord(value);
+  const firstName = asText(getValue(record, 'first_name', 'firstName'));
+  const lastName = asText(getValue(record, 'last_name', 'lastName'));
+  const status = asText(record.status, 'pending').toLowerCase();
+  const rawDocuments = getValue(record, 'documents');
+  const admissionNo = asText(getValue(record, 'admission_no', 'admissionNo'));
+  const year = Number(getValue(record, 'admission_year', 'admissionYear')) || Number(admissionNo.match(/\d{4}/)?.[0]) || new Date().getFullYear();
+  return {
+    id: asText(getValue(record, 'student_id', 'id')),
+    admissionNo,
+    firstName,
+    lastName,
+    dob: asText(getValue(record, 'dob', 'date_of_birth')),
+    gender: asText(record.gender, 'Other').replace(/^./, (letter) => letter.toUpperCase()),
+    className: asText(getValue(record, 'class', 'class_name')),
+    section: asText(record.section),
+    parentName: asText(getValue(record, 'parent_name', 'guardian_name')),
+    parentPhone: asText(getValue(record, 'parent_phone', 'guardian_phone')),
+    address: asText(record.address),
+    admissionYear: year,
+    status: status === 'approved' ? 'Approved' : status === 'verified' ? 'Verified' : status === 'rejected' ? 'Rejected' : 'Pending',
+    photo: `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase() || 'ST',
+    documents: Array.isArray(rawDocuments) ? rawDocuments.map((item) => typeof item === 'string' ? item : asText(getValue(asRecord(item), 'doc_type', 'document_type', 'name'))) : [],
+  };
+}
+
+function mapStructure(value: unknown): FeeStructure {
+  const record = asRecord(value);
+  const components = Array.isArray(record.components) ? record.components.map((item) => {
+    const component = asRecord(item);
+    return { name: asText(component.name), amount: asAmount(component.amount) };
+  }) : [];
+  const billingCycle = asText(getValue(record, 'billing_cycle', 'cycle'), 'monthly').toLowerCase();
+  return {
+    id: asText(getValue(record, 'structure_id', 'id')),
+    className: asText(getValue(record, 'class', 'class_name')),
+    cycle: billingCycle === 'quarterly' ? 'Quarterly' : billingCycle === 'annual' ? 'Annual' : 'Monthly',
+    components,
+    effectiveFrom: asText(getValue(record, 'effective_from', 'effectiveFrom')),
+  };
+}
+
+function mapDue(value: unknown): FeeDue {
+  const record = asRecord(value);
+  const amount = asAmount(getValue(record, 'amount', 'amount_due', 'total_amount'));
+  const status = asText(record.status).toLowerCase();
+  const paid = asAmount(getValue(record, 'paid', 'amount_paid', 'paid_amount')) || (status === 'paid' ? amount : 0);
+  return {
+    id: asText(getValue(record, 'due_id', 'id')),
+    studentId: asText(getValue(record, 'student_id', 'studentId')),
+    structureId: asText(getValue(record, 'structure_id', 'structureId')),
+    amount,
+    paid,
+    dueDate: asText(getValue(record, 'due_date', 'dueDate')),
+    cycle: asText(getValue(record, 'cycle_label', 'cycle')),
+  };
+}
+
+function mapPayment(value: unknown): Payment {
+  const record = asRecord(value);
+  return {
+    id: asText(getValue(record, 'payment_id', 'id')),
+    dueId: asText(getValue(record, 'due_id', 'dueId')),
+    studentId: asText(getValue(record, 'student_id', 'studentId')),
+    amount: asAmount(getValue(record, 'amount_paid', 'amount')),
+    date: asText(getValue(record, 'payment_date', 'date')),
+    mode: asText(record.mode),
+    reference: asText(record.reference),
+    receiptNo: asText(getValue(record, 'receipt_no', 'receiptNo')),
+    remarks: asText(record.remarks),
+  };
+}
+
+async function loadSchoolData(): Promise<SchoolData> {
+  const studentRecords: ApiRecord[] = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const records = recordsFrom(await api.listStudents({ page, size: 100 }), ['students']);
+    studentRecords.push(...records);
+    if (records.length < 100) break;
+  }
+  const [structurePayload, duePayload] = await Promise.all([api.listFeeStructures(), api.listFeeDues()]);
+  const students = studentRecords.map(mapStudent);
+  const dues = recordsFrom(duePayload, ['dues']).map(mapDue);
+  const paymentPayloads = await Promise.all(dues.map((due) => api.listDuePayments(due.id)));
+  const payments = paymentPayloads.flatMap((payload) => recordsFrom(payload, ['payments'])).map(mapPayment);
+  const paymentTotals = payments.reduce<Record<string, number>>((totals, payment) => {
+    totals[payment.dueId] = (totals[payment.dueId] || 0) + payment.amount;
+    return totals;
+  }, {});
+  return {
+    students,
+    structures: recordsFrom(structurePayload, ['structures']).map(mapStructure),
+    dues: dues.map((due) => ({ ...due, paid: Math.max(due.paid, paymentTotals[due.id] || 0) })),
+    payments,
+  };
+}
 
 function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
@@ -133,6 +245,9 @@ function Icon({ name }: { name: string }) {
 
 function App() {
   const [data, setData] = useState<SchoolData>(loadData);
+  const [dataLoading, setDataLoading] = useState(Boolean(getAccessToken()));
+  const [apiSummary, setApiSummary] = useState<{ collected: number | null; pending: number | null }>({ collected: null, pending: null });
+  const [directoryStudents, setDirectoryStudents] = useState<Student[] | null>(null);
   const [page, setPage] = useState<Page>('Dashboard');
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('All classes');
@@ -140,11 +255,13 @@ function App() {
   const [dueFilter, setDueFilter] = useState('All dues');
   const [modal, setModal] = useState<'student' | 'structure' | 'payment' | 'profile' | 'receipt' | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const [selectedDocuments, setSelectedDocuments] = useState<ApiRecord[]>([]);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<Payment | null>(null);
   const [profileTab, setProfileTab] = useState('Profile');
   const [step, setStep] = useState(1);
   const [documentPreviews, setDocumentPreviews] = useState<{ name: string; preview: string; type: string }[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [draft, setDraft] = useState(() => {
     try {
       const saved = localStorage.getItem(draftKey);
@@ -155,22 +272,93 @@ function App() {
     }
   });
   const [newStructure, setNewStructure] = useState({ className: '1', cycle: 'Monthly', effectiveFrom: today(), tuition: '3500', transport: '0', activities: '0' });
+  const [editingStructure, setEditingStructure] = useState<FeeStructure | null>(null);
   const [paymentForm, setPaymentForm] = useState({ dueId: '', amount: '', date: today(), mode: 'Cash', reference: '', remarks: '' });
   const [toast, setToast] = useState('');
   const [mobileNav, setMobileNav] = useState(false);
-  const [signedIn, setSignedIn] = useState(true);
-  const [loginEmail, setLoginEmail] = useState('olivia@greenwood.edu');
+  const [signedIn, setSignedIn] = useState(Boolean(getAccessToken()));
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [rememberDevice, setRememberDevice] = useState(true);
+  const selectedStudentId = selectedStudent?.id;
 
   useEffect(() => {
-    try {
-      localStorage.setItem(dataKey, JSON.stringify(data));
-    } catch (error) {
-      console.error('Unable to save school data locally.', error);
-      setToast('Changes could not be saved on this device.');
+    if (!signedIn) return;
+    let active = true;
+    setDataLoading(true);
+    loadSchoolData().then((schoolData) => {
+      if (active) setData(schoolData);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      const message = error instanceof Error ? error.message : 'Unable to load school data.';
+      setToast(message);
+      if (error instanceof ApiError && error.status === 401) {
+        setAccessToken('');
+        setSignedIn(false);
+      }
+    }).finally(() => {
+      if (active) setDataLoading(false);
+    });
+    return () => { active = false; };
+  }, [signedIn]);
+  useEffect(() => {
+    if (!signedIn || page !== 'Students') {
+      setDirectoryStudents(null);
+      return;
     }
-  }, [data]);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api.listStudents({
+        q: search.trim() || undefined,
+        className: classFilter === 'All classes' ? undefined : classFilter,
+        status: statusFilter === 'All statuses' ? undefined : statusFilter,
+        page: 1,
+        size: 100,
+      }).then((payload) => {
+        if (active) setDirectoryStudents(recordsFrom(payload, ['students']).map(mapStudent));
+      }).catch((error: unknown) => {
+        if (active) setToast(error instanceof Error ? error.message : 'Unable to search students.');
+      });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [page, search, classFilter, statusFilter, signedIn]);
+  useEffect(() => {
+    if (!signedIn || modal !== 'profile' || !selectedStudentId) return;
+    let active = true;
+    Promise.all([api.getStudent(selectedStudentId), api.listStudentDocuments(selectedStudentId)]).then(([profile, documents]) => {
+      if (!active) return;
+      const profileRecord = recordFrom(profile, 'student');
+      setSelectedStudent((current) => current && current.id === selectedStudentId
+        ? { ...current, ...mapStudent({ ...current, ...profileRecord }) }
+        : current);
+      setSelectedDocuments(recordsFrom(documents, ['documents']));
+    }).catch((error: unknown) => {
+      if (active) setToast(error instanceof Error ? error.message : 'Unable to load the student profile.');
+    });
+    return () => { active = false; };
+  }, [signedIn, modal, selectedStudentId]);
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    const now = new Date();
+    const from = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    api.getFeeSummary(from, today()).then((value) => {
+      if (!active) return;
+      const record = asRecord(getValue(asRecord(value), 'data') || value);
+      const collected = getValue(record, 'total_collected', 'collected_amount', 'fees_collected');
+      const pending = getValue(record, 'total_pending', 'pending_amount', 'pending_fees');
+      setApiSummary({
+        collected: collected === undefined ? null : asAmount(collected),
+        pending: pending === undefined ? null : asAmount(pending),
+      });
+    }).catch((error: unknown) => {
+      if (active) setToast(error instanceof Error ? error.message : 'Unable to load fee summary.');
+    });
+    return () => { active = false; };
+  }, [signedIn]);
   useEffect(() => {
     try {
       localStorage.setItem(draftKey, JSON.stringify(draft));
@@ -185,18 +373,19 @@ function App() {
   }, [toast]);
 
   const students = data.students;
-  const filteredStudents = useMemo(() => students.filter((student) => {
+  const filteredStudents = useMemo(() => (directoryStudents || students).filter((student) => {
     const matchesSearch = `${fullName(student)} ${student.admissionNo} ${student.parentName}`.toLowerCase().includes(search.toLowerCase());
     return matchesSearch && (classFilter === 'All classes' || student.className === classFilter) && (statusFilter === 'All statuses' || student.status === statusFilter);
-  }), [students, search, classFilter, statusFilter]);
+  }), [students, directoryStudents, search, classFilter, statusFilter]);
   const studentFor = (id: string) => students.find((student) => student.id === id);
   const dueBalance = (due: FeeDue) => Math.max(0, due.amount - due.paid);
-  const totalCollected = data.payments.reduce((sum, payment) => sum + payment.amount, 0);
-  const totalPending = data.dues.reduce((sum, due) => sum + dueBalance(due), 0);
+  const totalCollected = apiSummary.collected ?? data.payments.reduce((sum, payment) => sum + payment.amount, 0);
+  const totalPending = apiSummary.pending ?? data.dues.reduce((sum, due) => sum + dueBalance(due), 0);
   const outstandingDues = data.dues.filter((due) => dueBalance(due) > 0);
   const openNewStudent = () => {
     setStep(1);
     setDocumentPreviews([]);
+    setPendingFiles([]);
     setEditingStudent(null);
     setSelectedStudent(null);
     setModal('student');
@@ -212,6 +401,18 @@ function App() {
     });
     setModal('student');
   };
+  const openStructureForm = (structure?: FeeStructure) => {
+    setEditingStructure(structure || null);
+    setNewStructure({
+      className: structure?.className || '1',
+      cycle: structure?.cycle || 'Monthly',
+      effectiveFrom: structure?.effectiveFrom || today(),
+      tuition: String(structure ? structure.components.find((item) => item.name.toLowerCase().includes('tuition'))?.amount || 0 : 3500),
+      transport: String(structure?.components.find((item) => item.name.toLowerCase().includes('transport'))?.amount || 0),
+      activities: String(structure?.components.find((item) => item.name.toLowerCase().includes('activit'))?.amount || 0),
+    });
+    setModal('structure');
+  };
   const openPayment = (student?: Student, due?: FeeDue) => {
     const targetDue = due || data.dues.find((item) => dueBalance(item) > 0 && (!student || item.studentId === student.id));
     if (!targetDue) {
@@ -222,7 +423,7 @@ function App() {
     setPaymentForm({ dueId: targetDue.id, amount: String(dueBalance(targetDue)), date: today(), mode: 'Cash', reference: '', remarks: '' });
     setModal('payment');
   };
-  const createStudent = () => {
+  const createStudent = async () => {
     const duplicate = students.find((student) => student.id !== editingStudent?.id && student.firstName.toLowerCase() === draft.firstName.trim().toLowerCase()
       && student.lastName.toLowerCase() === draft.lastName.trim().toLowerCase()
       && student.dob === draft.dob && student.parentPhone.replace(/\D/g, '') === draft.parentPhone.replace(/\D/g, ''));
@@ -231,56 +432,161 @@ function App() {
       return;
     }
     const admissionYear = editingStudent?.admissionYear || new Date().getFullYear();
-    const student: Student = {
-      ...draft, id: editingStudent?.id || `s${Date.now()}`, admissionNo: editingStudent?.admissionNo || `SSL-${admissionYear}-${String(students.length + 1).padStart(4, '0')}`,
-      firstName: draft.firstName.trim(), lastName: draft.lastName.trim(), parentName: draft.parentName.trim(),
-      parentPhone: draft.parentPhone.trim(), address: draft.address.trim(), admissionYear,
-      status: editingStudent?.status || 'Pending', photo: `${draft.firstName.trim().charAt(0)}${draft.lastName.trim().charAt(0)}`.toUpperCase(), documents: draft.documents || [],
+    const payload = {
+      first_name: draft.firstName.trim(),
+      last_name: draft.lastName.trim(),
+      dob: draft.dob,
+      gender: draft.gender.toLowerCase(),
+      class: draft.className,
+      section: draft.section,
+      parent_name: draft.parentName.trim(),
+      parent_phone: draft.parentPhone.trim(),
+      address: draft.address.trim(),
+      admission_year: admissionYear,
     };
-    setData((current) => ({ ...current, students: editingStudent ? current.students.map((item) => item.id === student.id ? student : item) : [student, ...current.students] }));
+    let response: unknown;
+    try {
+      response = editingStudent ? await api.updateStudent(editingStudent.id, payload) : await api.createStudent(payload);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to save the student record.');
+      return;
+    }
+    const saved = mapStudent({ ...payload, ...(editingStudent || {}), ...recordFrom(response, 'student') });
+    if (!saved.id) {
+      setToast('The API saved no student identifier in its response. Please refresh the student list.');
+      return;
+    }
+    let uploadError = '';
+    const addedDocuments: string[] = [];
+    for (const file of pendingFiles) {
+      try {
+        const name = file.name.toLowerCase();
+        const docType = /aadhaar|aadhar/.test(name) ? 'aadhar' : /\btc\b|transfer/.test(name) ? 'tc' : /photo|portrait/.test(name) ? 'photo' : 'birth_certificate';
+        await api.uploadStudentDocument(saved.id, docType, file);
+        addedDocuments.push(file.name);
+      } catch (error) {
+        uploadError = error instanceof Error ? error.message : 'Unable to upload a student document.';
+        break;
+      }
+    }
+    const student: Student = {
+      ...saved,
+      admissionNo: saved.admissionNo || editingStudent?.admissionNo || '',
+      status: editingStudent?.status || saved.status,
+      documents: [...(editingStudent?.documents || []), ...addedDocuments],
+    };
+    setData((current) => ({
+      ...current,
+      students: editingStudent
+        ? current.students.map((item) => item.id === student.id ? student : item)
+        : [student, ...current.students],
+    }));
     setDraft({ firstName: '', lastName: '', dob: '', gender: 'Female', className: '1', section: 'A', parentName: '', parentPhone: '', address: '' });
     setDocumentPreviews([]);
+    setPendingFiles([]);
     localStorage.removeItem(draftKey);
     setModal(null);
     setEditingStudent(null);
-    setToast(editingStudent ? 'Student details updated.' : `Admission created: ${student.admissionNo}`);
+    setToast(uploadError
+      ? `Student record saved, but a document could not be uploaded: ${uploadError}`
+      : editingStudent ? 'Student details updated.' : `Admission created: ${student.admissionNo}`);
   };
-  const addStructure = (event: FormEvent) => {
+  const addStructure = async (event: FormEvent) => {
     event.preventDefault();
     const components = [
-      { name: 'Tuition fee', amount: Number(newStructure.tuition) || 0 },
-      { name: 'Transport', amount: Number(newStructure.transport) || 0 },
-      { name: 'Activities', amount: Number(newStructure.activities) || 0 },
+      { name: 'tuition', amount: Number(newStructure.tuition) || 0 },
+      { name: 'transport', amount: Number(newStructure.transport) || 0 },
+      { name: 'activities', amount: Number(newStructure.activities) || 0 },
     ].filter((item) => item.amount > 0);
+    if (editingStructure) {
+      components.push(...editingStructure.components.filter((component) => !/tuition|transport|activit/i.test(component.name)));
+    }
     if (!components.length) {
       setToast('Add at least one fee component.');
       return;
     }
-    const structure: FeeStructure = { id: `f${Date.now()}`, className: newStructure.className, cycle: newStructure.cycle as FeeStructure['cycle'], effectiveFrom: newStructure.effectiveFrom, components };
-    setData((current) => ({ ...current, structures: [structure, ...current.structures] }));
+    const payload = {
+      class: newStructure.className,
+      billing_cycle: newStructure.cycle.toLowerCase(),
+      components,
+      effective_from: newStructure.effectiveFrom,
+      effective_to: null,
+    };
+    let response: unknown;
+    try {
+      response = editingStructure
+        ? await api.updateFeeStructure(editingStructure.id, payload)
+        : await api.createFeeStructure(payload);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to create the fee structure.');
+      return;
+    }
+    const structure = mapStructure({ ...payload, ...(editingStructure || {}), ...recordFrom(response, 'structure') });
+    if (!structure.id) {
+      setToast('The API saved no fee structure identifier in its response.');
+      return;
+    }
+    setData((current) => ({
+      ...current,
+      structures: editingStructure
+        ? current.structures.map((item) => item.id === structure.id ? structure : item)
+        : [structure, ...current.structures],
+    }));
     setModal(null);
-    setToast(`Class ${structure.className} fee structure added.`);
+    setEditingStructure(null);
+    setToast(editingStructure ? `Class ${structure.className} fee structure updated.` : `Class ${structure.className} fee structure added.`);
   };
-  const generateDues = () => {
-    const monthLabel = new Date().toLocaleString('en-IN', { month: 'short', year: 'numeric' });
-    const eligible = students.filter((student) => student.status === 'Approved' && !data.dues.some((due) => due.studentId === student.id && due.cycle === monthLabel));
+  const generateDues = async () => {
+    const now = new Date();
+    const monthLabel = `${now.toLocaleString('en-IN', { month: 'short' })}-${now.getFullYear()}`;
+    const eligible = students.filter((student) => student.status === 'Approved' && !data.dues.some((due) => due.studentId === student.id && due.cycle.replace(' ', '-') === monthLabel));
     if (!eligible.length) {
       setToast('All approved students already have dues for this cycle.');
       return;
     }
-    const added = eligible.flatMap((student) => {
+    const pending = eligible.map((student) => {
       const structure = data.structures.find((item) => item.className === student.className);
-      if (!structure) return [];
-      return [{ id: `d${Date.now()}-${student.id}`, studentId: student.id, structureId: structure.id, amount: structure.components.reduce((sum, item) => sum + item.amount, 0), paid: 0, dueDate: `${today().slice(0, 7)}-10`, cycle: monthLabel }];
-    });
-    if (!added.length) {
+      return structure ? { student, structure } : null;
+    }).filter((item): item is { student: Student; structure: FeeStructure } => item !== null);
+    if (!pending.length) {
       setToast('No fee structures match approved students. Add class fee structures first.');
       return;
     }
-    setData((current) => ({ ...current, dues: [...added, ...current.dues] }));
-    setToast(`${added.length} ${added.length === 1 ? 'due' : 'dues'} generated for ${monthLabel}.`);
+    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const dueDate = `${today().slice(0, 7)}-${String(lastDay).padStart(2, '0')}`;
+    const added: FeeDue[] = [];
+    let failure = '';
+    for (const { student, structure } of pending) {
+      try {
+        const response = await api.generateFeeDue({
+          student_id: student.id,
+          structure_id: structure.id,
+          due_date: dueDate,
+          cycle_label: monthLabel,
+        });
+        const due = mapDue({
+          student_id: student.id,
+          structure_id: structure.id,
+          due_date: dueDate,
+          cycle_label: monthLabel,
+          amount: structure.components.reduce((sum, component) => sum + component.amount, 0),
+          ...recordFrom(response, 'due'),
+        });
+        if (!due.id) throw new Error('The API did not return a fee due identifier.');
+        added.push(due);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : 'Unable to generate a fee due.';
+        break;
+      }
+    }
+    if (added.length) {
+      setData((current) => ({ ...current, dues: [...added, ...current.dues] }));
+    }
+    setToast(failure
+      ? `${added.length} dues generated; remaining requests stopped: ${failure}`
+      : `${added.length} ${added.length === 1 ? 'due' : 'dues'} generated for ${monthLabel}.`);
   };
-  const submitPayment = (event: FormEvent) => {
+  const submitPayment = async (event: FormEvent) => {
     event.preventDefault();
     const due = data.dues.find((item) => item.id === paymentForm.dueId);
     const amount = Number(paymentForm.amount);
@@ -288,11 +594,27 @@ function App() {
       setToast('Enter an amount greater than zero and no more than the remaining due.');
       return;
     }
-    const payment: Payment = {
-      id: `p${Date.now()}`, dueId: due.id, studentId: due.studentId, amount, date: paymentForm.date,
-      mode: paymentForm.mode, reference: paymentForm.reference.trim(), receiptNo: `R-${new Date().getFullYear()}-${String(data.payments.length + 1).padStart(6, '0')}`,
+    const payload = {
+      due_id: due.id,
+      student_id: due.studentId,
+      amount_paid: amount,
+      payment_date: paymentForm.date,
+      mode: paymentForm.mode.toLowerCase(),
+      reference: paymentForm.reference.trim(),
       remarks: paymentForm.remarks.trim(),
     };
+    let response: unknown;
+    try {
+      response = await api.createPayment(payload);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to record the payment.');
+      return;
+    }
+    const payment = mapPayment({ ...payload, ...recordFrom(response, 'payment') });
+    if (!payment.id || !payment.receiptNo) {
+      setToast('Payment response is missing its payment or receipt number.');
+      return;
+    }
     setData((current) => ({
       ...current,
       dues: current.dues.map((item) => item.id === due.id ? { ...item, paid: item.paid + amount } : item),
@@ -302,10 +624,48 @@ function App() {
     setModal('receipt');
     setToast('Payment recorded. Receipt is ready to print.');
   };
-  const updateAdmissionStatus = (student: Student, status: Status) => {
-    setData((current) => ({ ...current, students: current.students.map((item) => item.id === student.id ? { ...item, status } : item) }));
-    setSelectedStudent({ ...student, status });
+  const updateAdmissionStatus = async (student: Student, status: Status) => {
+    try {
+      const response = await api.updateStudentStatus(student.id, status);
+      const updated = { ...mapStudent({ ...student, ...recordFrom(response, 'student') }), ...student, status };
+      setData((current) => ({ ...current, students: current.students.map((item) => item.id === student.id ? updated : item) }));
+      setSelectedStudent(updated);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to update admission status.');
+      return;
+    }
     setToast(`Admission ${status.toLowerCase()}.`);
+  };
+  const downloadStudentDocument = async (document: ApiRecord) => {
+    const documentId = asText(getValue(document, 'document_id', 'id'));
+    if (!selectedStudent || !documentId) {
+      setToast('This document does not include a downloadable document identifier.');
+      return;
+    }
+    try {
+      const blob = await api.downloadStudentDocument(selectedStudent.id, documentId);
+      const url = URL.createObjectURL(blob);
+      const anchor = window.document.createElement('a');
+      anchor.href = url;
+      anchor.download = asText(getValue(document, 'file_name', 'name'), 'student-document');
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to download the student document.');
+    }
+  };
+  const downloadPaymentReceipt = async (payment: Payment) => {
+    try {
+      const blob = await api.downloadPaymentReceipt(payment.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = window.document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${payment.receiptNo || payment.id}-receipt.pdf`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to download the payment receipt.');
+    }
   };
   const exportStudents = () => {
     const headers = ['Admission no', 'First name', 'Last name', 'Class', 'Section', 'Parent', 'Phone', 'Status'];
@@ -320,6 +680,10 @@ function App() {
     setToast('Student list exported.');
   };
 
+  if (signedIn && dataLoading) {
+    return <main className="login-screen"><section className="login-card"><h1>Loading school workspace…</h1><p>Connecting to the SmartSchool API.</p></section></main>;
+  }
+
   if (!signedIn) {
     return <main className="login-screen">
       <div className="login-brand"><div className="brand-mark">S<span>.</span></div><div><strong>smartschool</strong><small>ADMIN PORTAL</small></div></div>
@@ -328,13 +692,26 @@ function App() {
         <span className="eyebrow">GREENWOOD ACADEMY</span>
         <h1>Welcome back</h1>
         <p>Sign in to manage your school workspace.</p>
-        <form onSubmit={(event) => { event.preventDefault(); if (!loginEmail.trim() || !loginPassword) { setToast('Enter your email and password to continue.'); return; } setSignedIn(true); setLoginPassword(''); setToast('Welcome back, Olivia.'); }}>
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          if (!loginEmail.trim() || !loginPassword) { setToast('Enter your email and password to continue.'); return; }
+          try {
+            const result = await api.login(loginEmail.trim(), loginPassword);
+            if (!result.token) throw new Error('The API login response did not include a token.');
+            setAccessToken(result.token, rememberDevice);
+            setApiSummary({ collected: null, pending: null });
+            setSignedIn(true);
+            setLoginPassword('');
+          } catch (error) {
+            setToast(error instanceof Error ? error.message : 'Unable to sign in.');
+          }
+        }}>
           <label>Email address<input type="email" value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} placeholder="you@school.edu" autoComplete="username" required /></label>
           <label>Password<input type="password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} placeholder="Enter your password" autoComplete="current-password" required /></label>
           <label className="remember-option"><input type="checkbox" checked={rememberDevice} onChange={(event) => setRememberDevice(event.target.checked)} /> Remember this device</label>
           <button className="button button-primary login-submit" type="submit">Sign in <Icon name="arrow" /></button>
         </form>
-        <small className="login-footnote">For this frontend demo, any non-empty credentials will sign in.</small>
+        <small className="login-footnote">Sign in with your school account to access live data.</small>
       </section>
       <div className="login-footer">© 2025 SmartSchool Lite <span>Secure school administration</span></div>
       {toast && <div className="toast" role="status"><span className="toast-check"><Icon name="check" /></span>{toast}<button aria-label="Dismiss notification" onClick={() => setToast('')}><Icon name="close" /></button></div>}
@@ -364,7 +741,7 @@ function App() {
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card"><div className="help-icon">?</div><strong>Need a hand?</strong><p>Our team is here to help you get started.</p><button onClick={() => setToast('Help center is coming soon.')}>Visit help center <Icon name="arrow" /></button></div>
-          <button className="user-profile" onClick={() => setSignedIn(false)} aria-label="Sign out Olivia Martin"><div className="avatar avatar-user">OM</div><span><strong>Olivia Martin</strong><small>Sign out</small></span><Icon name="arrow" /></button>
+          <button className="user-profile" onClick={() => { setAccessToken(''); setSignedIn(false); setData(loadData()); setApiSummary({ collected: null, pending: null }); }} aria-label="Sign out Olivia Martin"><div className="avatar avatar-user">OM</div><span><strong>Olivia Martin</strong><small>Sign out</small></span><Icon name="arrow" /></button>
         </div>
       </aside>
 
@@ -418,9 +795,9 @@ function App() {
 
           {page === 'Fee structures' && (
             <>
-              <div className="page-heading heading-with-action"><div><div className="eyebrow">FEES & BILLING</div><h1>Fee structures</h1><p>Set up fee components for each class and billing cycle.</p></div><button className="button button-primary" onClick={() => setModal('structure')}><Icon name="plus" /> Add fee structure</button></div>
+              <div className="page-heading heading-with-action"><div><div className="eyebrow">FEES & BILLING</div><h1>Fee structures</h1><p>Set up fee components for each class and billing cycle.</p></div><button className="button button-primary" onClick={() => openStructureForm()}><Icon name="plus" /> Add fee structure</button></div>
               <div className="section-intro"><span className="section-intro-icon"><Icon name="wallet" /></span><span><strong>{data.structures.length} active structures</strong><small>Effective for the 2025–26 academic year</small></span><span className="year-pill">2025–26 <Icon name="chevron" /></span></div>
-              <div className="structure-grid">{data.structures.map((structure) => <article className="panel structure-card" key={structure.id}><div className="structure-top"><div className="class-tag">CLASS {structure.className}</div><button className="icon-button" aria-label={`More options for class ${structure.className}`} onClick={() => setToast('Fee structure options are coming soon.')}><Icon name="more" /></button></div><h2>Class {structure.className} fees</h2><p>{structure.cycle} billing · Effective {new Date(`${structure.effectiveFrom}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</p><div className="structure-components">{structure.components.map((component) => <div key={component.name}><span>{component.name}</span><strong>{money(component.amount)}</strong></div>)}</div><div className="structure-total"><span>Total per {structure.cycle.toLowerCase().replace(/ly$/, '')}</span><strong>{money(structure.components.reduce((sum, component) => sum + component.amount, 0))}</strong></div><button className="button button-secondary button-full" onClick={() => { setPage('Fee dues'); setClassFilter(structure.className); }}>View class dues <Icon name="arrow" /></button></article>)}<button className="add-structure-card" onClick={() => setModal('structure')}><span><Icon name="plus" /></span><strong>Create a fee structure</strong><small>Add billing components for another class</small></button></div>
+              <div className="structure-grid">{data.structures.map((structure) => <article className="panel structure-card" key={structure.id}><div className="structure-top"><div className="class-tag">CLASS {structure.className}</div><button className="icon-button" aria-label={`Edit fee structure for class ${structure.className}`} onClick={() => openStructureForm(structure)}><Icon name="more" /></button></div><h2>Class {structure.className} fees</h2><p>{structure.cycle} billing · Effective {new Date(`${structure.effectiveFrom}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</p><div className="structure-components">{structure.components.map((component) => <div key={component.name}><span>{component.name}</span><strong>{money(component.amount)}</strong></div>)}</div><div className="structure-total"><span>Total per {structure.cycle.toLowerCase().replace(/ly$/, '')}</span><strong>{money(structure.components.reduce((sum, component) => sum + component.amount, 0))}</strong></div><button className="button button-secondary button-full" onClick={() => { setPage('Fee dues'); setClassFilter(structure.className); }}>View class dues <Icon name="arrow" /></button></article>)}<button className="add-structure-card" onClick={() => openStructureForm()}><span><Icon name="plus" /></span><strong>Create a fee structure</strong><small>Add billing components for another class</small></button></div>
             </>
           )}
 
@@ -456,24 +833,73 @@ function App() {
       {modal === 'student' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal admission-modal" role="dialog" aria-modal="true" aria-labelledby="student-modal-title"><div className="modal-heading"><div><span className="eyebrow">{editingStudent ? 'STUDENT RECORD' : 'NEW ADMISSION'}</span><h2 id="student-modal-title">{editingStudent ? 'Edit student details' : 'Add a student'}</h2><p>{editingStudent ? 'Update this student’s profile and contact details.' : 'Enter student details to create a new admission record.'}</p></div><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div><div className="stepper">{['Basic details', 'Parent details', 'Documents', 'Review'].map((label, index) => <div key={label} className={`stepper-item ${step === index + 1 ? 'step-active' : ''} ${step > index + 1 ? 'step-done' : ''}`}><span>{step > index + 1 ? <Icon name="check" /> : index + 1}</span><small>{label}</small></div>)}</div>
         {step === 1 && <div className="form-grid"><label>First name <b>*</b><input autoFocus value={draft.firstName} onChange={(event) => setDraft({ ...draft, firstName: event.target.value })} placeholder="e.g. Aarav" /></label><label>Last name <b>*</b><input value={draft.lastName} onChange={(event) => setDraft({ ...draft, lastName: event.target.value })} placeholder="e.g. Sharma" /></label><label>Date of birth <b>*</b><input type="date" value={draft.dob} onChange={(event) => setDraft({ ...draft, dob: event.target.value })} /></label><label>Gender<select value={draft.gender} onChange={(event) => setDraft({ ...draft, gender: event.target.value })}><option>Female</option><option>Male</option><option>Other</option></select></label><label>Class<select value={draft.className} onChange={(event) => setDraft({ ...draft, className: event.target.value })}>{['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map((className) => <option key={className}>{className}</option>)}</select></label><label>Section<select value={draft.section} onChange={(event) => setDraft({ ...draft, section: event.target.value })}>{['A', 'B', 'C', 'D'].map((section) => <option key={section}>{section}</option>)}</select></label></div>}
         {step === 2 && <div className="form-grid"><label>Parent / guardian name <b>*</b><input value={draft.parentName} onChange={(event) => setDraft({ ...draft, parentName: event.target.value })} placeholder="Full name" /></label><label>Phone number <b>*</b><input type="tel" value={draft.parentPhone} onChange={(event) => setDraft({ ...draft, parentPhone: event.target.value })} placeholder="10-digit mobile number" /></label><label className="field-full">Home address<textarea rows={3} value={draft.address} onChange={(event) => setDraft({ ...draft, address: event.target.value })} placeholder="Street, area, city" /></label><p className="form-hint field-full">A parent or guardian phone number helps us keep admission records unique.</p></div>}
-        {step === 3 && <div className="document-step"><div className="upload-drop"><span><Icon name="upload" /></span><strong>Upload student documents</strong><small>Birth certificate, transfer certificate, or student photo</small><label className="button button-secondary upload-button"><Icon name="plus" /> Choose files<input type="file" accept="image/*,.pdf" multiple onChange={async (event) => { const files = Array.from(event.target.files || []); if (!files.length) return; try { const previews = await Promise.all(files.map(async (file) => ({ name: file.name, type: file.type, preview: file.type.startsWith('image/') ? await compressImage(file) : '' }))); setDocumentPreviews((current) => [...current, ...previews]); setDraft({ ...draft, documents: [...(draft.documents || []), ...files.map((file) => file.name)] }); } catch (error) { console.error('Unable to prepare selected documents.', error); setToast('One or more files could not be previewed. Please try another file.'); } event.target.value = ''; }} /></label><small>Images are compressed for a faster upload · PDF up to 5 MB</small></div>{draft.documents?.length > 0 && <div className="uploaded-files">{draft.documents.map((name: string, index: number) => { const preview = documentPreviews.find((item) => item.name === name); return <div key={`${name}-${index}`}>{preview?.preview ? <img className="document-thumb" src={preview.preview} alt={`Compressed preview of ${name}`} /> : <Icon name="file" />}{name}<span>Ready</span></div>; })}</div>}<div className="consent-note"><span>i</span><p>Aadhaar is optional. Only upload identity documents with parent or guardian consent.</p></div></div>}
+        {step === 3 && (
+          <div className="document-step">
+            <div className="upload-drop">
+              <span><Icon name="upload" /></span>
+              <strong>Upload student documents</strong>
+              <small>Birth certificate, transfer certificate, or student photo</small>
+              <label className="button button-secondary upload-button">
+                <Icon name="plus" /> Choose files
+                <input type="file" accept="image/*,.pdf" multiple onChange={async (event) => {
+                  const files = Array.from(event.target.files || []);
+                  if (!files.length) return;
+                  setPendingFiles((current) => [...current, ...files]);
+                  try {
+                    const previews = await Promise.all(files.map(async (file) => ({
+                      name: file.name,
+                      type: file.type,
+                      preview: file.type.startsWith('image/') ? await compressImage(file) : '',
+                    })));
+                    setDocumentPreviews((current) => [...current, ...previews]);
+                    setDraft((current: typeof draft) => ({
+                      ...current,
+                      documents: [...(current.documents || []), ...files.map((file) => file.name)],
+                    }));
+                  } catch (error) {
+                    console.error('Unable to prepare selected documents.', error);
+                    setToast('One or more files could not be previewed. Please try another file.');
+                  }
+                  event.target.value = '';
+                }} />
+              </label>
+              <small>Images are compressed for a faster upload · PDF up to 5 MB</small>
+            </div>
+            {draft.documents?.length > 0 && <div className="uploaded-files">{draft.documents.map((name: string, index: number) => {
+              const preview = documentPreviews.find((item) => item.name === name);
+              return <div key={`${name}-${index}`}>{preview?.preview ? <img className="document-thumb" src={preview.preview} alt={`Compressed preview of ${name}`} /> : <Icon name="file" />}{name}<span>Ready</span></div>;
+            })}</div>}
+            <div className="consent-note"><span>i</span><p>Aadhaar is optional. Only upload identity documents with parent or guardian consent.</p></div>
+          </div>
+        )}
         {step === 4 && <div className="review-card"><div className="review-student"><span className="avatar avatar-new">{(draft.firstName.charAt(0) + draft.lastName.charAt(0)).toUpperCase() || 'ST'}</span><span><strong>{draft.firstName} {draft.lastName}</strong><small>Class {draft.className} · Section {draft.section}</small></span><span className={`badge badge-${(editingStudent?.status || 'Pending').toLowerCase()}`}><i className="badge-dot" />{editingStudent?.status || 'Pending'}</span></div><div><span>Date of birth</span><strong>{draft.dob || '—'}</strong></div><div><span>Parent / guardian</span><strong>{draft.parentName || '—'}</strong></div><div><span>Phone number</span><strong>{draft.parentPhone || '—'}</strong></div><div><span>Documents</span><strong>{draft.documents?.length || 0} uploaded</strong></div></div>}
         <div className="modal-footer"><button className="button button-secondary" onClick={() => step === 1 ? setModal(null) : setStep(step - 1)}>{step === 1 ? 'Cancel' : 'Back'}</button>{step < 4 ? <button className="button button-primary" onClick={() => { if (step === 1 && (!draft.firstName.trim() || !draft.lastName.trim() || !draft.dob)) { setToast('Please complete the required student details.'); return; } if (step === 2 && (!draft.parentName.trim() || !draft.parentPhone.trim())) { setToast('Please enter a parent name and phone number.'); return; } setStep(step + 1); }}>Continue <Icon name="arrow" /></button> : <button className="button button-primary" onClick={createStudent}><Icon name="check" /> {editingStudent ? 'Save changes' : 'Submit admission'}</button>}</div>
       </section></div>}
 
-      {modal === 'structure' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal structure-modal" onSubmit={addStructure} role="dialog" aria-modal="true" aria-labelledby="structure-modal-title"><div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="structure-modal-title">New fee structure</h2><p>Set the fee amounts for a class.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div><div className="form-grid"><label>Class<select value={newStructure.className} onChange={(event) => setNewStructure({ ...newStructure, className: event.target.value })}>{['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map((className) => <option key={className}>{className}</option>)}</select></label><label>Billing cycle<select value={newStructure.cycle} onChange={(event) => setNewStructure({ ...newStructure, cycle: event.target.value })}><option>Monthly</option><option>Quarterly</option><option>Annual</option></select></label><label>Tuition fee <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.tuition} onChange={(event) => setNewStructure({ ...newStructure, tuition: event.target.value })} /></span></label><label>Transport <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.transport} onChange={(event) => setNewStructure({ ...newStructure, transport: event.target.value })} /></span></label><label>Activities <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.activities} onChange={(event) => setNewStructure({ ...newStructure, activities: event.target.value })} /></span></label><label>Effective from<input type="date" value={newStructure.effectiveFrom} onChange={(event) => setNewStructure({ ...newStructure, effectiveFrom: event.target.value })} /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="check" /> Save structure</button></div></form></div>}
+      {modal === 'structure' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setModal(null); setEditingStructure(null); } }}><form className="modal structure-modal" onSubmit={addStructure} role="dialog" aria-modal="true" aria-labelledby="structure-modal-title"><div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="structure-modal-title">{editingStructure ? 'Edit fee structure' : 'New fee structure'}</h2><p>Set the fee amounts for a class.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => { setModal(null); setEditingStructure(null); }}><Icon name="close" /></button></div><div className="form-grid"><label>Class<select value={newStructure.className} onChange={(event) => setNewStructure({ ...newStructure, className: event.target.value })}>{['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map((className) => <option key={className}>{className}</option>)}</select></label><label>Billing cycle<select value={newStructure.cycle} onChange={(event) => setNewStructure({ ...newStructure, cycle: event.target.value })}><option>Monthly</option><option>Quarterly</option><option>Annual</option></select></label><label>Tuition fee <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.tuition} onChange={(event) => setNewStructure({ ...newStructure, tuition: event.target.value })} /></span></label><label>Transport <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.transport} onChange={(event) => setNewStructure({ ...newStructure, transport: event.target.value })} /></span></label><label>Activities <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.activities} onChange={(event) => setNewStructure({ ...newStructure, activities: event.target.value })} /></span></label><label>Effective from<input type="date" value={newStructure.effectiveFrom} onChange={(event) => setNewStructure({ ...newStructure, effectiveFrom: event.target.value })} /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => { setModal(null); setEditingStructure(null); }}>Cancel</button><button className="button button-primary" type="submit"><Icon name="check" /> {editingStructure ? 'Save changes' : 'Save structure'}</button></div></form></div>}
 
       {modal === 'payment' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal payment-modal" onSubmit={submitPayment} role="dialog" aria-modal="true" aria-labelledby="payment-modal-title"><div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="payment-modal-title">Record a payment</h2><p>Save a payment and generate a receipt for this student.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div>{selectedStudent && <div className="payment-student"><span className={`avatar avatar-${selectedStudent.id}`}>{selectedStudent.photo}</span><span><strong>{fullName(selectedStudent)}</strong><small>{selectedStudent.admissionNo} · Class {selectedStudent.className}</small></span><span className="payment-balance">{money(data.dues.find((due) => due.id === paymentForm.dueId) ? dueBalance(data.dues.find((due) => due.id === paymentForm.dueId) as FeeDue) : 0)}<small>remaining</small></span></div>}<div className="form-grid"><label className="field-full">Fee due<select value={paymentForm.dueId} onChange={(event) => { const due = data.dues.find((item) => item.id === event.target.value); setPaymentForm({ ...paymentForm, dueId: event.target.value, amount: due ? String(dueBalance(due)) : '' }); const student = due ? studentFor(due.studentId) : null; setSelectedStudent(student || null); }} required>{data.dues.filter((due) => dueBalance(due) > 0).map((due) => { const student = studentFor(due.studentId); return student ? <option key={due.id} value={due.id}>{fullName(student)} · {due.cycle} · Balance {money(dueBalance(due))}</option> : null; })}</select></label><label>Amount received <span className="input-prefix"><i>₹</i><input type="number" min="1" max={data.dues.find((due) => due.id === paymentForm.dueId) ? dueBalance(data.dues.find((due) => due.id === paymentForm.dueId) as FeeDue) : undefined} value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} required /></span><small className="field-note">Partial payments are accepted.</small></label><label>Payment date<input type="date" value={paymentForm.date} onChange={(event) => setPaymentForm({ ...paymentForm, date: event.target.value })} required /></label><label>Payment mode<select value={paymentForm.mode} onChange={(event) => setPaymentForm({ ...paymentForm, mode: event.target.value })}><option>Cash</option><option>UPI</option><option>Bank transfer</option></select></label><label>Reference number <span className="optional">(optional)</span><input value={paymentForm.reference} onChange={(event) => setPaymentForm({ ...paymentForm, reference: event.target.value })} placeholder="Transaction ID" /></label><label className="field-full">Remarks <span className="optional">(optional)</span><input value={paymentForm.remarks} onChange={(event) => setPaymentForm({ ...paymentForm, remarks: event.target.value })} placeholder="Add a note about this payment" /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="receipt" /> Record & generate receipt</button></div></form></div>}
 
-      {modal === 'receipt' && selectedReceipt && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal receipt-modal" role="dialog" aria-modal="true" aria-labelledby="receipt-title"><div className="receipt-toolbar"><span>Payment receipt</span><div><button className="button button-secondary" onClick={() => window.print()}><Icon name="printer" /> Print</button><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div></div><div className="receipt-paper"><div className="receipt-school-mark"><div className="brand-mark">S<span>.</span></div><div><strong>GREENWOOD ACADEMY</strong><small>Hyderabad, Telangana</small></div></div><div className="receipt-title"><span>OFFICIAL PAYMENT RECEIPT</span><h2 id="receipt-title">{selectedReceipt.receiptNo}</h2><small>Paid on {new Date(`${selectedReceipt.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</small></div><div className="receipt-student"><div><small>RECEIVED FROM</small><strong>{studentFor(selectedReceipt.studentId) ? fullName(studentFor(selectedReceipt.studentId) as Student) : 'Student'}</strong><span>{studentFor(selectedReceipt.studentId)?.admissionNo} · Class {studentFor(selectedReceipt.studentId)?.className}</span></div><div><small>PAYMENT METHOD</small><strong>{selectedReceipt.mode}</strong>{selectedReceipt.reference && <span>Ref: {selectedReceipt.reference}</span>}</div></div><div className="receipt-line"><span>Fee payment · {data.dues.find((due) => due.id === selectedReceipt.dueId)?.cycle}</span><strong>{money(selectedReceipt.amount)}</strong></div><div className="receipt-total"><span>Amount received</span><strong>{money(selectedReceipt.amount)}</strong></div><div className="receipt-words">Amount in words: <strong>{numberToWords(selectedReceipt.amount)} rupees only</strong></div><div className="receipt-bottom"><span>Thank you for your payment.</span><div><i />Authorized signature</div></div></div><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>Close</button><button className="button button-primary" onClick={() => window.print()}><Icon name="printer" /> Print receipt</button></div></section></div>}
+      {modal === 'receipt' && selectedReceipt && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal receipt-modal" role="dialog" aria-modal="true" aria-labelledby="receipt-title"><div className="receipt-toolbar"><span>Payment receipt</span><div><button className="button button-secondary" onClick={() => downloadPaymentReceipt(selectedReceipt)}><Icon name="download" /> Download PDF</button><button className="button button-secondary" onClick={() => window.print()}><Icon name="printer" /> Print</button><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div></div><div className="receipt-paper"><div className="receipt-school-mark"><div className="brand-mark">S<span>.</span></div><div><strong>GREENWOOD ACADEMY</strong><small>Hyderabad, Telangana</small></div></div><div className="receipt-title"><span>OFFICIAL PAYMENT RECEIPT</span><h2 id="receipt-title">{selectedReceipt.receiptNo}</h2><small>Paid on {new Date(`${selectedReceipt.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</small></div><div className="receipt-student"><div><small>RECEIVED FROM</small><strong>{studentFor(selectedReceipt.studentId) ? fullName(studentFor(selectedReceipt.studentId) as Student) : 'Student'}</strong><span>{studentFor(selectedReceipt.studentId)?.admissionNo} · Class {studentFor(selectedReceipt.studentId)?.className}</span></div><div><small>PAYMENT METHOD</small><strong>{selectedReceipt.mode}</strong>{selectedReceipt.reference && <span>Ref: {selectedReceipt.reference}</span>}</div></div><div className="receipt-line"><span>Fee payment · {data.dues.find((due) => due.id === selectedReceipt.dueId)?.cycle}</span><strong>{money(selectedReceipt.amount)}</strong></div><div className="receipt-total"><span>Amount received</span><strong>{money(selectedReceipt.amount)}</strong></div><div className="receipt-words">Amount in words: <strong>{numberToWords(selectedReceipt.amount)} rupees only</strong></div><div className="receipt-bottom"><span>Thank you for your payment.</span><div><i />Authorized signature</div></div></div><div className="modal-footer"><button className="button button-secondary" onClick={() => setModal(null)}>Close</button><button className="button button-primary" onClick={() => window.print()}><Icon name="printer" /> Print receipt</button></div></section></div>}
 
       {modal === 'profile' && selectedStudent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="profile-cover"><button className="icon-button profile-close" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button><span className={`avatar profile-avatar avatar-${selectedStudent.id}`}>{selectedStudent.photo}</span></div><div className="profile-head"><div><h2 id="profile-title">{fullName(selectedStudent)}</h2><p>{selectedStudent.admissionNo} · Class {selectedStudent.className} - {selectedStudent.section}</p></div>{statusBadge(selectedStudent.status)}</div><div className="profile-tabs">{['Profile', 'Documents', 'Fees'].map((tab) => <button key={tab} className={profileTab === tab ? 'selected' : ''} onClick={() => setProfileTab(tab)}>{tab}{tab === 'Documents' && <span>{selectedStudent.documents.length}</span>}</button>)}</div><div className="profile-content">{profileTab === 'Profile' && <><div className="profile-section-title">Student information</div><div className="profile-detail-grid"><div><small>Date of birth</small><strong>{new Date(`${selectedStudent.dob}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</strong></div><div><small>Gender</small><strong>{selectedStudent.gender}</strong></div><div><small>Admission year</small><strong>{selectedStudent.admissionYear}</strong></div><div><small>Admission status</small><strong>{selectedStudent.status}</strong></div></div><div className="profile-section-title">Parent / guardian</div><div className="profile-detail-grid"><div><small>Full name</small><strong>{selectedStudent.parentName}</strong></div><div><small>Phone number</small><strong>{selectedStudent.parentPhone}</strong></div><div className="detail-wide"><small>Home address</small><strong>{selectedStudent.address || '—'}</strong></div></div></>}
-          {profileTab === 'Documents' && <><div className="profile-section-title">Uploaded documents</div>{selectedStudent.documents.length ? selectedStudent.documents.map((document, index) => <div className="profile-document" key={`${document}-${index}`}><span><Icon name="file" /></span><div><strong>{document}</strong><small>Uploaded with admission application</small></div><span className="document-ready"><Icon name="check" /> Ready</span></div>) : <div className="empty-documents"><Icon name="upload" /><strong>No documents uploaded yet</strong><small>Documents added during admission will appear here.</small></div>}</>}
+          {profileTab === 'Documents' && <>
+            <div className="profile-section-title">Uploaded documents</div>
+            {selectedDocuments.length ? selectedDocuments.map((document, index) => {
+              const documentId = asText(getValue(document, 'document_id', 'id'));
+              const documentName = asText(getValue(document, 'file_name', 'doc_type', 'document_type', 'name'), `Document ${index + 1}`).replace(/_/g, ' ');
+              return <div className="profile-document" key={documentId || `${documentName}-${index}`}>
+                <span><Icon name="file" /></span>
+                <div><strong>{documentName}</strong><small>Uploaded with admission application</small></div>
+                <button className="row-action" disabled={!documentId} onClick={() => downloadStudentDocument(document)}>Download</button>
+              </div>;
+            }) : selectedStudent.documents.length ? selectedStudent.documents.map((document, index) => <div className="profile-document" key={`${document}-${index}`}><span><Icon name="file" /></span><div><strong>{document}</strong><small>Uploaded with admission application</small></div><span className="document-ready"><Icon name="check" /> Ready</span></div>) : <div className="empty-documents"><Icon name="upload" /><strong>No documents uploaded yet</strong><small>Documents added during admission will appear here.</small></div>}
+          </>}
           {profileTab === 'Fees' && <><div className="fees-tab-top"><div><small>OUTSTANDING BALANCE</small><strong>{money(data.dues.filter((due) => due.studentId === selectedStudent.id).reduce((sum, due) => sum + dueBalance(due), 0))}</strong></div><button className="button button-primary" onClick={() => openPayment(selectedStudent)}><Icon name="plus" /> Record payment</button></div><div className="profile-section-title">Fee dues</div>{data.dues.filter((due) => due.studentId === selectedStudent.id).map((due) => <div className="profile-due-row" key={due.id}><span><strong>{due.cycle}</strong><small>Due {new Date(`${due.dueDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small></span><span><strong>{money(due.amount)}</strong><small>{money(dueBalance(due))} remaining</small></span><span className={`badge badge-${dueStatus(due).toLowerCase()}`}><i className="badge-dot" />{dueStatus(due)}</span></div>)}<div className="profile-section-title">Payment history</div>{data.payments.filter((payment) => payment.studentId === selectedStudent.id).map((payment) => <button className="profile-payment-row" key={payment.id} onClick={() => { setSelectedReceipt(payment); setModal('receipt'); }}><span className="payment-check"><Icon name="check" /></span><span><strong>{payment.receiptNo}</strong><small>{payment.mode} · {new Date(`${payment.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><strong>{money(payment.amount)}</strong><Icon name="chevron" /></button>)}</>}
         </div><div className="profile-footer"><button className="button button-secondary" onClick={() => openStudentEdit(selectedStudent)}>Edit details</button>{selectedStudent.status !== 'Approved' && selectedStudent.status !== 'Rejected' ? <><button className="button button-secondary" onClick={() => updateAdmissionStatus(selectedStudent, 'Rejected')}>Reject application</button><button className="button button-primary" onClick={() => updateAdmissionStatus(selectedStudent, selectedStudent.status === 'Pending' ? 'Verified' : 'Approved')}><Icon name="check" /> {selectedStudent.status === 'Pending' ? 'Mark as verified' : 'Approve admission'}</button></> : <button className="button button-primary" onClick={() => setModal(null)}>Close profile</button>}</div></section></div>}
 
       {toast && <div className="toast" role="status"><span className="toast-check"><Icon name="check" /></span>{toast}<button aria-label="Dismiss notification" onClick={() => setToast('')}><Icon name="close" /></button></div>}
-      <div className="online-indicator"><i /> Changes saved on this device</div>
+      <div className="online-indicator"><i /> Connected to SmartSchool API</div>
     </div>
   );
 }
