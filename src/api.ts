@@ -35,10 +35,22 @@ async function request<T>(path: string, options: RequestInit = {}, authenticated
   }
 
   let response: Response;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeout = controller ? window.setTimeout(() => controller.abort(), 15000) : null;
   try {
-    response = await fetch(`${API_ROOT}${path}`, { ...options, headers });
+    response = await fetch(`${API_ROOT}${path}`, {
+      ...options,
+      headers,
+      cache: options.cache || 'no-store',
+      signal: controller?.signal,
+    });
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError('The SmartSchool API did not respond in time.', 0);
+    }
     throw new ApiError(error instanceof Error ? error.message : 'Unable to reach the SmartSchool API.', 0);
+  } finally {
+    if (timeout !== null) window.clearTimeout(timeout);
   }
 
   if (!response.ok) {
@@ -62,7 +74,54 @@ const json = (value: unknown): RequestInit => ({ body: JSON.stringify(value) });
 const idPath = (id: string) => encodeURIComponent(id);
 
 export const api = {
-  login: (email: string, password: string) => request<{ token: string }>('/auth/login', { method: 'POST', ...json({ email, password }) }, false),
+  platformLogin: (email: string, password: string) =>
+    request<{ token: string }>('/platform/auth/login', {
+      method: 'POST',
+      ...json({ email, password }),
+    }, false),
+  login: (tenantUniqueId: string, email: string, password: string) =>
+    request<{
+      token: string;
+      tenant_name?: string;
+      tenant_address?: string;
+      tenant_address_line1?: string;
+      tenant_address_line2?: string;
+      tenant_city?: string;
+      tenant_state?: string;
+      tenant_country?: string;
+      tenant_zip_code?: string;
+      address_line1?: string;
+      address_line2?: string;
+      address?: string;
+      city?: string;
+      state?: string;
+      country?: string;
+      zip_code?: string;
+    }>('/auth/login', {
+      method: 'POST',
+      ...json({
+        tenant_unique_id: tenantUniqueId,
+        email,
+        password,
+      }),
+    }, false),
+  listTenantPlans: () => request<unknown[]>('/tenant/plans'),
+  createTenant: (tenant: Record<string, unknown> & { name: string; email: string; plan: { id: number }; admin_email: string; admin_password: string }) =>
+    request<unknown>('/tenant', { method: 'POST', ...json(tenant) }),
+  listTenants: (query: { page?: number; size?: number } = {}) => {
+    const params = new URLSearchParams({
+      page: String(query.page ?? 0),
+      size: String(query.size ?? 10),
+    });
+    return request<unknown>(`/tenant/all?${params.toString()}`);
+  },
+  getTenant: (tenantUniqueId: string) => request<unknown>(`/tenant/${idPath(tenantUniqueId)}`),
+  updateTenant: (tenantUniqueId: string, tenant: Record<string, unknown>) =>
+    request<unknown>(`/tenant/${idPath(tenantUniqueId)}`, { method: 'PUT', ...json(tenant) }),
+  deleteTenant: (tenantUniqueId: string) =>
+    request<void>(`/tenant/${idPath(tenantUniqueId)}`, { method: 'DELETE' }),
+  createTenantAdmin: (email: string, password: string) =>
+    request<unknown>('/auth/admins', { method: 'POST', ...json({ email, password }) }),
   createStaffUser: (email: string, password: string, role: string) => request('/auth/users', { method: 'POST', ...json({ email, password, role }) }),
   listStudents: (query: { q?: string; className?: string; status?: string; page?: number; size?: number } = {}) => {
     const params = new URLSearchParams();
@@ -86,7 +145,17 @@ export const api = {
     return request<unknown>(`/students/${idPath(id)}/documents`, { method: 'POST', body: form });
   },
   downloadStudentDocument: (studentId: string, documentId: string) => request<Blob>(`/students/${idPath(studentId)}/documents/${idPath(documentId)}/content`),
-  listFeeStructures: () => request<unknown>('/fees/structures'),
+  listClasses: () => request<unknown>('/classes'),
+  getClass: (id: string) => request<unknown>(`/classes/${idPath(id)}`),
+  createClass: (className: string) => request<unknown>('/classes', { method: 'POST', ...json({ class_name: className }) }),
+  updateClass: (id: string, className: string) => request<unknown>(`/classes/${idPath(id)}`, { method: 'PUT', ...json({ class_name: className }) }),
+  deleteClass: (id: string) => request<void>(`/classes/${idPath(id)}`, { method: 'DELETE' }),
+  listFeeStructures: (className?: string) => {
+    const params = new URLSearchParams();
+    if (className) params.set('class', className);
+    const search = params.toString();
+    return request<unknown>(`/fees/structures${search ? `?${search}` : ''}`);
+  },
   createFeeStructure: (structure: Record<string, unknown>) => request<unknown>('/fees/structures', { method: 'POST', ...json(structure) }),
   updateFeeStructure: (id: string, structure: Record<string, unknown>) => request<unknown>(`/fees/structures/${idPath(id)}`, { method: 'PUT', ...json(structure) }),
   generateFeeDue: (due: Record<string, unknown>) => request<unknown>('/fees/due/generate', { method: 'POST', ...json(due) }),
