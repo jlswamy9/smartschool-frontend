@@ -22,7 +22,9 @@ export type FeeStructure = {
   id: string;
   classId: string;
   className: string;
-  cycle: 'Monthly' | 'Quarterly' | 'Annual';
+  cycle: 'Monthly' | 'Quarterly' | 'Annual' | 'Term';
+  studentId?: string;
+  studentName?: string;
   components: { name: string; amount: number }[];
   effectiveFrom: string;
   effectiveTo: string;
@@ -63,7 +65,7 @@ export type SchoolData = {
   payments: Payment[];
 };
 
-export type Page = 'Dashboard' | 'Students' | 'Class masters' | 'Fee structures' | 'Fee dues' | 'Tenants';
+export type Page = 'Dashboard' | 'Students' | 'Class masters' | 'Fee structures' | 'Fee dues' | 'Tenants' | 'School profile' | 'Announcements';
 export type LoginMode = 'platform' | 'tenant';
 export type WorkspaceRole = 'PLATFORM_ADMIN' | 'TENANT_ADMIN' | 'CLERK';
 export type ApiRecord = Record<string, unknown>;

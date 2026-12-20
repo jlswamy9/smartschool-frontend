@@ -6,6 +6,7 @@ import { Student } from '../types';
 
 type Props = {
   students: Student[];
+  userName: string;
   totalCollected: number;
   totalPending: number;
   onAddStudent: () => void;
@@ -15,6 +16,7 @@ type Props = {
 
 export default function DashboardPage({
   students,
+  userName,
   totalCollected,
   totalPending,
   onAddStudent,
@@ -25,12 +27,15 @@ export default function DashboardPage({
   const verifiedCount = students.filter((student) => student.status === 'Verified').length;
   const approvedCount = students.filter((student) => student.status === 'Approved').length;
   const rejectedCount = students.filter((student) => student.status === 'Rejected').length;
+  const currentHour = new Date().getHours();
+  const greeting = currentHour < 12 ? 'Good morning' : currentHour < 17 ? 'Good afternoon' : 'Good evening';
+  const firstName = userName.trim().split(/\s+/)[0] || 'there';
 
   return <>
     <div className="page-heading heading-with-action">
       <div>
         <div className="eyebrow">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toUpperCase()}</div>
-        <h1>Good morning, Olivia <span className="wave">✦</span></h1>
+        <h1>{greeting}, {firstName} <span className="wave">✦</span></h1>
         <p>Here’s what’s happening at your school today.</p>
       </div>
       <button className="button button-primary" onClick={onAddStudent}><Icon name="plus" /> Add new student</button>

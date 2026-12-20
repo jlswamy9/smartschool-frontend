@@ -1,4 +1,4 @@
-import React, { FormEvent, useEffect, useMemo, useState } from 'react';
+import React, { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, getAccessToken, setAccessToken } from './api';
 import Icon from './components/Icon';
 import PaymentReceipt from './components/PaymentReceipt';
@@ -9,6 +9,8 @@ import FeeDuesPage from './pages/FeeDuesPage';
 import FeeStructuresPage from './pages/FeeStructuresPage';
 import StudentsPage from './pages/StudentsPage';
 import TenantManagementPage from './pages/TenantManagementPage';
+import SchoolProfilePage from './pages/SchoolProfilePage';
+import AnnouncementsPage from './pages/AnnouncementsPage';
 import { dueStatus } from './utils/fees';
 import { fullName, money } from './utils/display';
 import {
@@ -32,6 +34,7 @@ import './App.css';
 const draftKey = 'smartschool-lite-student-draft';
 const tenantNameKey = 'smartschool-lite-tenant-name';
 const tenantAddressKey = 'smartschool-lite-tenant-address';
+const userNameKey = 'smartschool-lite-user-name';
 const tenantPageSize = 10;
 type ToastType = 'success' | 'error';
 
@@ -111,6 +114,15 @@ function asAmount(value: unknown): number {
   return Number.isFinite(amount) ? amount : 0;
 }
 
+function readTextFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`Unable to read ${file.name}.`));
+    reader.readAsText(file);
+  });
+}
+
 function recordsFrom(value: unknown, keys: string[] = []): ApiRecord[] {
   if (Array.isArray(value)) return value.map(asRecord);
   const record = asRecord(value);
@@ -179,7 +191,7 @@ function mapClassMaster(value: unknown): ClassMaster {
   };
 }
 
-function mapStructure(value: unknown, classes: ClassMaster[] = []): FeeStructure {
+function mapStructure(value: unknown, classes: ClassMaster[] = [], students: Student[] = []): FeeStructure {
   const record = asRecord(value);
   const components = Array.isArray(record.components) ? record.components.map((item) => {
     const component = asRecord(item);
@@ -194,11 +206,18 @@ function mapStructure(value: unknown, classes: ClassMaster[] = []): FeeStructure
     || classes.find((item) => item.id === classId)?.name
     || '';
   const billingCycle = asText(getValue(record, 'billing_cycle', 'cycle'), 'monthly').toLowerCase();
+  const cycle = billingCycle === 'quarterly' ? 'Quarterly'
+    : billingCycle === 'annual' ? 'Annual'
+      : billingCycle === 'term' ? 'Term' : 'Monthly';
+  const studentId = asText(getValue(record, 'student_id', 'studentId'));
+  const student = students.find((item) => item.id === studentId);
   return {
     id: asText(getValue(record, 'structure_id', 'id')),
     classId,
     className,
-    cycle: billingCycle === 'quarterly' ? 'Quarterly' : billingCycle === 'annual' ? 'Annual' : 'Monthly',
+    cycle,
+    studentId: studentId || undefined,
+    studentName: student ? fullName(student) : undefined,
     components,
     effectiveFrom: asText(getValue(record, 'effective_from', 'effectiveFrom')),
     effectiveTo: asText(getValue(record, 'effective_to', 'effectiveTo')),
@@ -236,16 +255,43 @@ function mapPayment(value: unknown): Payment {
   };
 }
 
-function jwtTenantRole(token: string): WorkspaceRole {
+function jwtClaims(token: string): ApiRecord {
   try {
     const payload = token.split('.')[1];
-    if (!payload) return 'TENANT_ADMIN';
-    const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
-    const rawRole = asText(getValue(decoded, 'role', 'roles', 'authority', 'authorities'));
-    return rawRole.toUpperCase().includes('CLERK') ? 'CLERK' : 'TENANT_ADMIN';
+    if (!payload) return {};
+    return asRecord(JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))));
   } catch {
-    return 'TENANT_ADMIN';
+    return {};
   }
+}
+
+function jwtTenantRole(token: string): WorkspaceRole {
+  const rawRole = asText(getValue(jwtClaims(token), 'role', 'roles', 'authority', 'authorities'));
+  return rawRole.toUpperCase().includes('CLERK') ? 'CLERK' : 'TENANT_ADMIN';
+}
+
+function jwtUserName(token: string): string {
+  const claims = jwtClaims(token);
+  const name = asText(getValue(claims, 'name', 'full_name', 'display_name', 'preferred_username', 'username')).trim();
+  if (name) return name;
+  const email = asText(claims.email, '').trim();
+  return email || '';
+}
+
+function normalizeUserName(value: string): string {
+  const identity = value.trim();
+  const localPart = identity.includes('@') ? identity.split('@')[0] : identity;
+  const name = localPart.replace(/[._-]+/g, ' ').trim();
+  if (!name) return '';
+  return name.split(/\s+/).map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`).join(' ');
+}
+
+function roleDisplayName(role: WorkspaceRole): string {
+  return role === 'PLATFORM_ADMIN' ? 'Platform admin' : role === 'CLERK' ? 'School staff' : 'School admin';
+}
+
+function userInitials(name: string): string {
+  return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('');
 }
 
 async function loadSchoolData(includeClassMasters: boolean): Promise<SchoolData> {
@@ -279,7 +325,7 @@ async function loadSchoolData(includeClassMasters: boolean): Promise<SchoolData>
   return {
     classes,
     students,
-    structures: structureRecords.map((record) => mapStructure(record, classes)),
+    structures: structureRecords.map((record) => mapStructure(record, classes, students)),
     dues: dues.map((due) => ({ ...due, paid: Math.max(due.paid, paymentTotals[due.id] || 0) })),
     payments,
   };
@@ -295,7 +341,7 @@ function App() {
   const [classFilter, setClassFilter] = useState('All classes');
   const [statusFilter, setStatusFilter] = useState('All statuses');
   const [dueFilter, setDueFilter] = useState('All dues');
-  const [modal, setModal] = useState<'student' | 'structure' | 'payment' | 'profile' | 'receipt' | 'tenant' | 'tenant-admin' | null>(null);
+  const [modal, setModal] = useState<'student' | 'structure' | 'payment' | 'profile' | 'receipt' | 'tenant' | 'tenant-admin' | 'password' | 'bulk' | 'generate-dues' | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [selectedDocuments, setSelectedDocuments] = useState<ApiRecord[]>([]);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
@@ -315,7 +361,7 @@ function App() {
       return { firstName: '', lastName: '', dob: '', gender: 'Female', className: '1', section: 'A', parentName: '', parentPhone: '', address: '' };
     }
   });
-  const [newStructure, setNewStructure] = useState({ classId: '', cycle: 'Monthly', effectiveFrom: today(), tuition: '3500', transport: '0', activities: '0' });
+  const [newStructure, setNewStructure] = useState({ classId: '', studentId: '', cycle: 'Monthly', effectiveFrom: today(), tuition: '3500', transport: '0', activities: '0' });
   const [editingStructure, setEditingStructure] = useState<FeeStructure | null>(null);
   const [classFormName, setClassFormName] = useState('');
   const [editingClass, setEditingClass] = useState<ClassMaster | null>(null);
@@ -323,6 +369,14 @@ function App() {
   const [classDeleting, setClassDeleting] = useState(false);
   const [classDeleteTarget, setClassDeleteTarget] = useState<ClassMaster | null>(null);
   const [paymentForm, setPaymentForm] = useState({ dueId: '', amount: '', date: today(), mode: 'Cash', reference: '', remarks: '' });
+  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
+  const [passwordForm, setPasswordForm] = useState({ current: '', next: '', confirm: '' });
+  const [bulkFile, setBulkFile] = useState<File | null>(null);
+  const [bulkUploading, setBulkUploading] = useState(false);
+  const [generationForm, setGenerationForm] = useState({ cycle: 'Monthly' as 'Monthly' | 'Term', dueDate: today(), cycleLabel: '' });
+  const [schoolLogoUrl, setSchoolLogoUrl] = useState('');
+  const [schoolSignatureUrl, setSchoolSignatureUrl] = useState('');
+  const schoolAssetObjectUrls = useRef({ logo: '', signature: '' });
   const [toast, setToastMessage] = useState('');
   const [toastType, setToastType] = useState<ToastType>('error');
   const [mobileNav, setMobileNav] = useState(false);
@@ -331,6 +385,10 @@ function App() {
   const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole>(() =>
     (localStorage.getItem('smartschool-lite-role') as WorkspaceRole) || 'TENANT_ADMIN',
   );
+  const [userName, setUserName] = useState(() => {
+    const savedName = sessionStorage.getItem(userNameKey) || localStorage.getItem(userNameKey) || jwtUserName(getAccessToken());
+    return normalizeUserName(savedName);
+  });
   const [tenantUniqueId, setTenantUniqueId] = useState(() => localStorage.getItem('smartschool-lite-tenant') || 'TNT-1');
   const [tenantName, setTenantName] = useState(() => sessionStorage.getItem(tenantNameKey) || localStorage.getItem(tenantNameKey) || '');
   const [tenantAddress, setTenantAddress] = useState(() => sessionStorage.getItem(tenantAddressKey) || localStorage.getItem(tenantAddressKey) || '');
@@ -354,10 +412,47 @@ function App() {
   const receiptDue = selectedReceipt ? data.dues.find((due) => due.id === selectedReceipt.dueId) : undefined;
   const receiptStructure = receiptDue ? data.structures.find((structure) => structure.id === receiptDue.structureId) : undefined;
   const receiptStudent = selectedReceipt ? data.students.find((student) => student.id === selectedReceipt.studentId) : undefined;
-  const setToast = (message: string, type: ToastType = 'error') => {
+  const profileName = userName || roleDisplayName(workspaceRole);
+  const profileInitials = userInitials(profileName);
+  const paymentDue = data.dues.find((due) => due.id === paymentForm.dueId);
+  const paymentAmountLimit = paymentDue
+    ? Math.max(0, paymentDue.amount - data.payments.filter((payment) => payment.dueId === paymentDue.id
+      && payment.id !== editingPayment?.id).reduce((sum, payment) => sum + payment.amount, 0))
+    : 0;
+  const setToast = useCallback((message: string, type: ToastType = 'error') => {
     setToastMessage(message);
     setToastType(type);
-  };
+  }, []);
+  const notifyPage = useCallback((message: string, success = false) => {
+    setToast(message, success ? 'success' : 'error');
+  }, [setToast]);
+  const updateSchoolIdentity = useCallback((name: string, address: string) => {
+    const storage = localStorage.getItem(tenantNameKey) !== null ? localStorage : sessionStorage;
+    setTenantName((current) => {
+      const updated = name || current;
+      storage.setItem(tenantNameKey, updated);
+      return updated;
+    });
+    setTenantAddress((current) => {
+      const updated = address || current;
+      storage.setItem(tenantAddressKey, updated);
+      return updated;
+    });
+  }, []);
+  const updateSchoolBrand = useCallback((asset: 'logo' | 'signature', url: string) => {
+    const previousUrl = schoolAssetObjectUrls.current[asset];
+    if (previousUrl && previousUrl !== url) URL.revokeObjectURL(previousUrl);
+    schoolAssetObjectUrls.current[asset] = url;
+    if (asset === 'logo') setSchoolLogoUrl(url);
+    else setSchoolSignatureUrl(url);
+  }, []);
+  const refreshSchoolBrand = useCallback(async (asset: 'logo' | 'signature') => {
+    const content = await api.getSchoolAssetContent(asset);
+    if (!content || content.size === 0) throw new Error(`The API returned no ${asset} image content.`);
+    const url = URL.createObjectURL(content);
+    updateSchoolBrand(asset, url);
+    return url;
+  }, [updateSchoolBrand]);
 
   useEffect(() => {
     if (signedIn) return;
@@ -403,7 +498,42 @@ function App() {
       if (active) setDataLoading(false);
     });
     return () => { active = false; };
-  }, [signedIn, workspaceRole]);
+  }, [signedIn, workspaceRole, setToast]);
+  useEffect(() => {
+    if (!signedIn || workspaceRole === 'PLATFORM_ADMIN') {
+      updateSchoolBrand('logo', '');
+      updateSchoolBrand('signature', '');
+      return;
+    }
+    let active = true;
+    const assetUrls = schoolAssetObjectUrls.current;
+    const loadAsset = async (asset: 'logo' | 'signature') => {
+      try {
+        const content = await api.getSchoolAssetContent(asset);
+        if (!active) return;
+        if (!content || content.size === 0) {
+          updateSchoolBrand(asset, '');
+          return;
+        }
+        updateSchoolBrand(asset, URL.createObjectURL(content));
+      } catch (error) {
+        if (!active) return;
+        updateSchoolBrand(asset, '');
+        if (!(error instanceof ApiError && error.status === 404)) {
+          setToast(error instanceof Error ? error.message : `Unable to load the school ${asset}.`);
+        }
+      }
+    };
+    void Promise.all([loadAsset('logo'), loadAsset('signature')]);
+    return () => {
+      active = false;
+      (['logo', 'signature'] as const).forEach((asset) => {
+        const url = assetUrls[asset];
+        if (url) URL.revokeObjectURL(url);
+        assetUrls[asset] = '';
+      });
+    };
+  }, [signedIn, workspaceRole, setToast, updateSchoolBrand]);
   useEffect(() => {
     if (!signedIn || workspaceRole !== 'PLATFORM_ADMIN' || page !== 'Tenants') return;
     let active = true;
@@ -421,7 +551,7 @@ function App() {
       if (active) setTenantsLoading(false);
     });
     return () => { active = false; };
-  }, [page, signedIn, tenantListVersion, tenantPage, workspaceRole]);
+  }, [page, signedIn, tenantListVersion, tenantPage, workspaceRole, setToast]);
   useEffect(() => {
     if (!signedIn || workspaceRole !== 'PLATFORM_ADMIN' || page !== 'Tenants') return;
     let active = true;
@@ -446,7 +576,7 @@ function App() {
       if (active) setTenantPlansLoading(false);
     });
     return () => { active = false; };
-  }, [page, signedIn, workspaceRole]);
+  }, [page, signedIn, workspaceRole, setToast]);
   useEffect(() => {
     if (editingTenantId || !tenantPlans.length
       || tenantPlans.some((plan) => String(plan.id) === tenantForm.planId)) return;
@@ -475,7 +605,7 @@ function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [page, search, classFilter, statusFilter, signedIn, workspaceRole]);
+  }, [page, search, classFilter, statusFilter, signedIn, workspaceRole, setToast]);
   useEffect(() => {
     if (modal !== 'student' || editingStudent || !data.classes.length
       || data.classes.some((classMaster) => classMaster.name === draft.className)) return;
@@ -495,7 +625,7 @@ function App() {
       if (active) setToast(error instanceof Error ? error.message : 'Unable to load the student profile.');
     });
     return () => { active = false; };
-  }, [signedIn, modal, selectedStudentId, workspaceRole]);
+  }, [signedIn, modal, selectedStudentId, workspaceRole, setToast]);
   useEffect(() => {
     if (!signedIn || workspaceRole === 'PLATFORM_ADMIN') return;
     let active = true;
@@ -514,7 +644,7 @@ function App() {
       if (active) setToast(error instanceof Error ? error.message : 'Unable to load fee summary.');
     });
     return () => { active = false; };
-  }, [signedIn, workspaceRole]);
+  }, [signedIn, workspaceRole, setToast]);
   useEffect(() => {
     try {
       localStorage.setItem(draftKey, JSON.stringify(draft));
@@ -526,7 +656,7 @@ function App() {
     if (!toast) return;
     const timeout = window.setTimeout(() => setToast(''), 3200);
     return () => window.clearTimeout(timeout);
-  }, [toast]);
+  }, [toast, setToast]);
 
   const students = data.students;
   const filteredStudents = useMemo(() => (directoryStudents || students).filter((student) => {
@@ -582,18 +712,32 @@ function App() {
     setModal('student');
   };
   const openStructureForm = (structure?: FeeStructure) => {
-    if (!data.classes.some((classMaster) => classMaster.id)) {
+    if (!structure?.studentId && !data.classes.some((classMaster) => classMaster.id)) {
       setToast('Create a class master before setting up its fee structure.');
       return;
     }
     setEditingStructure(structure || null);
     setNewStructure({
       classId: structure?.classId || data.classes.find((classMaster) => classMaster.name === structure?.className)?.id || data.classes[0]?.id || '',
+      studentId: structure?.studentId || '',
       cycle: structure?.cycle || 'Monthly',
       effectiveFrom: structure?.effectiveFrom || today(),
       tuition: String(structure ? structure.components.find((item) => item.name.toLowerCase().includes('tuition'))?.amount || 0 : 3500),
       transport: String(structure?.components.find((item) => item.name.toLowerCase().includes('transport'))?.amount || 0),
       activities: String(structure?.components.find((item) => item.name.toLowerCase().includes('activit'))?.amount || 0),
+    });
+    setModal('structure');
+  };
+  const openStudentFeeForm = (student: Student) => {
+    setEditingStructure(null);
+    setNewStructure({
+      classId: '',
+      studentId: student.id,
+      cycle: 'Term',
+      effectiveFrom: today(),
+      tuition: '0',
+      transport: '0',
+      activities: '0',
     });
     setModal('structure');
   };
@@ -605,6 +749,20 @@ function App() {
     }
     setSelectedStudent(studentFor(targetDue.studentId) || null);
     setPaymentForm({ dueId: targetDue.id, amount: String(dueBalance(targetDue)), date: today(), mode: 'Cash', reference: '', remarks: '' });
+    setEditingPayment(null);
+    setModal('payment');
+  };
+  const openPaymentEdit = (payment: Payment) => {
+    setEditingPayment(payment);
+    setPaymentForm({
+      dueId: payment.dueId,
+      amount: String(payment.amount),
+      date: payment.date,
+      mode: payment.mode || 'Cash',
+      reference: payment.reference,
+      remarks: payment.remarks,
+    });
+    setSelectedStudent(studentFor(payment.studentId) || null);
     setModal('payment');
   };
   const createTenant = async (event: FormEvent) => {
@@ -868,8 +1026,9 @@ function App() {
   const addStructure = async (event: FormEvent) => {
     event.preventDefault();
     const classMaster = data.classes.find((item) => item.id === newStructure.classId);
-    if (!classMaster) {
-      setToast('Select a class master for this fee structure.');
+    const feeStudent = data.students.find((student) => student.id === newStructure.studentId);
+    if (!classMaster && !feeStudent) {
+      setToast('Select a class master or student for this fee structure.');
       return;
     }
     const components = [
@@ -885,7 +1044,7 @@ function App() {
       return;
     }
     const payload = {
-      class_id: classMaster.id,
+      ...(feeStudent ? { student_id: feeStudent.id } : { class_id: classMaster?.id }),
       billing_cycle: newStructure.cycle.toLowerCase(),
       components,
       effective_from: newStructure.effectiveFrom,
@@ -904,8 +1063,8 @@ function App() {
       ...payload,
       ...(editingStructure || {}),
       ...recordFrom(response, 'structure'),
-      class_name: classMaster.name,
-    }, data.classes);
+      class_name: classMaster?.name || '',
+    }, data.classes, data.students);
     if (!structure.id) {
       setToast('The API saved no fee structure identifier in its response.');
       return;
@@ -918,47 +1077,54 @@ function App() {
     }));
     setModal(null);
     setEditingStructure(null);
-    setToast(editingStructure ? `Class ${classMaster.name} fee structure updated.` : `Class ${classMaster.name} fee structure added.`, 'success');
+    const targetName = feeStudent ? fullName(feeStudent) : `Class ${classMaster?.name}`;
+    setToast(editingStructure ? `${targetName} fee structure updated.` : `${targetName} fee structure added.`, 'success');
   };
-  const generateDues = async () => {
-    const now = new Date();
-    const monthLabel = `${now.toLocaleString('en-IN', { month: 'short' })}-${now.getFullYear()}`;
-    const eligible = students.filter((student) => student.status === 'Approved' && !data.dues.some((due) => due.studentId === student.id && due.cycle.replace(' ', '-') === monthLabel));
+  const generateDues = async (billingCycle: 'Monthly' | 'Term', selectedDueDate: string, selectedCycleLabel: string) => {
+    const cycleLabel = billingCycle === 'Monthly'
+      ? `${new Date(`${selectedDueDate}T00:00:00`).toLocaleString('en-IN', { month: 'short' })}-${selectedDueDate.slice(0, 4)}`
+      : selectedCycleLabel.trim();
+    if (!selectedDueDate || !cycleLabel) {
+      setToast('Enter a due date and billing cycle label.');
+      return;
+    }
+    const eligible = students.filter((student) => student.status === 'Approved'
+      && !data.dues.some((due) => due.studentId === student.id && due.cycle === cycleLabel));
     if (!eligible.length) {
-      setToast('All approved students already have dues for this cycle.');
+      setToast(`All approved students already have dues for ${cycleLabel}.`);
       return;
     }
     const pending = eligible.map((student) => {
       const classMaster = data.classes.find((item) => item.name === student.className);
-      const structure = data.structures.find((item) =>
+      const active = (item: FeeStructure) => item.cycle === billingCycle
+        && item.effectiveFrom <= selectedDueDate
+        && (!item.effectiveTo || item.effectiveTo >= selectedDueDate);
+      const structure = data.structures.find((item) => item.studentId === student.id && active(item))
+        || data.structures.find((item) =>
         (item.classId && classMaster?.id ? item.classId === classMaster.id : item.className === student.className)
-        && item.cycle === 'Monthly'
-        && item.effectiveFrom <= today()
-        && (!item.effectiveTo || item.effectiveTo >= today()));
+        && !item.studentId && active(item));
       return structure ? { student, structure } : null;
     }).filter((item): item is { student: Student; structure: FeeStructure } => item !== null);
     if (!pending.length) {
-      setToast('No fee structures match approved students. Add class fee structures first.');
+      setToast(`No ${billingCycle.toLowerCase()} fee structures match approved students. Add a class or student-specific fee structure first.`);
       return;
     }
-    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    const dueDate = `${today().slice(0, 7)}-${String(lastDay).padStart(2, '0')}`;
     const added: FeeDue[] = [];
     let failure = '';
     for (const { student, structure } of pending) {
       try {
         const response = await api.generateFeeDue({
           student_id: student.id,
-          billing_cycle: 'monthly',
-          due_date: dueDate,
-          cycle_label: monthLabel,
+          billing_cycle: billingCycle.toLowerCase(),
+          due_date: selectedDueDate,
+          cycle_label: cycleLabel,
         });
         const due = mapDue({
           student_id: student.id,
           structure_id: structure.id,
-          billing_cycle: 'monthly',
-          due_date: dueDate,
-          cycle_label: monthLabel,
+          billing_cycle: billingCycle.toLowerCase(),
+          due_date: selectedDueDate,
+          cycle_label: cycleLabel,
           amount: structure.components.reduce((sum, component) => sum + component.amount, 0),
           ...recordFrom(response, 'due'),
         });
@@ -974,15 +1140,21 @@ function App() {
     }
     setToast(failure
       ? `${added.length} dues generated; remaining requests stopped: ${failure}`
-      : `${added.length} ${added.length === 1 ? 'due' : 'dues'} generated for ${monthLabel}.`,
+      : `${added.length} ${added.length === 1 ? 'due' : 'dues'} generated for ${cycleLabel}.`,
     failure ? 'error' : 'success');
+    setModal(null);
   };
   const submitPayment = async (event: FormEvent) => {
     event.preventDefault();
     const due = data.dues.find((item) => item.id === paymentForm.dueId);
     const amount = Number(paymentForm.amount);
-    if (!due || amount <= 0 || amount > dueBalance(due)) {
-      setToast('Enter an amount greater than zero and no more than the remaining due.');
+    const paidByOthers = editingPayment
+      ? data.payments.filter((payment) => payment.dueId === editingPayment.dueId && payment.id !== editingPayment.id)
+        .reduce((sum, payment) => sum + payment.amount, 0)
+      : due?.paid || 0;
+    const maxAmount = due ? Math.max(0, due.amount - paidByOthers) : 0;
+    if (!due || amount <= 0 || amount > maxAmount) {
+      setToast(`Enter an amount greater than zero and no more than the remaining due (${money(maxAmount)}).`);
       return;
     }
     const payload = {
@@ -996,24 +1168,43 @@ function App() {
     };
     let response: unknown;
     try {
-      response = await api.createPayment(payload);
+      response = editingPayment
+        ? await api.updatePayment(editingPayment.id, payload)
+        : await api.createPayment(payload);
     } catch (error) {
-      setToast(error instanceof Error ? error.message : 'Unable to record the payment.');
+      setToast(error instanceof Error ? error.message : editingPayment ? 'Unable to adjust the receipt.' : 'Unable to record the payment.');
       return;
     }
-    const payment = mapPayment({ ...payload, ...recordFrom(response, 'payment') });
+    const payment = mapPayment({
+      ...(editingPayment || {}),
+      ...payload,
+      ...recordFrom(response, 'payment'),
+      payment_id: getValue(recordFrom(response, 'payment'), 'payment_id', 'id') ?? editingPayment?.id,
+      receipt_no: getValue(recordFrom(response, 'payment'), 'receipt_no', 'receiptNo') ?? editingPayment?.receiptNo,
+    });
     if (!payment.id || !payment.receiptNo) {
       setToast('Payment response is missing its payment or receipt number.');
       return;
     }
+    const updatedPayments = editingPayment
+      ? data.payments.map((item) => item.id === payment.id ? payment : item)
+      : [payment, ...data.payments];
+    const duePaidTotal = updatedPayments.filter((item) => item.dueId === due.id).reduce((sum, item) => sum + item.amount, 0);
     setData((current) => ({
       ...current,
-      dues: current.dues.map((item) => item.id === due.id ? { ...item, paid: item.paid + amount } : item),
-      payments: [payment, ...current.payments],
+      dues: current.dues.map((item) => item.id === due.id ? { ...item, paid: duePaidTotal } : item),
+      payments: editingPayment
+        ? current.payments.map((item) => item.id === payment.id ? payment : item)
+        : [payment, ...current.payments],
+    }));
+    setApiSummary((current) => ({
+      collected: current.collected === null ? null : current.collected + amount - (editingPayment?.amount || 0),
+      pending: current.pending === null ? null : Math.max(0, current.pending - amount + (editingPayment?.amount || 0)),
     }));
     setSelectedReceipt(payment);
     setModal('receipt');
-    setToast('Payment recorded. Receipt is ready to print.', 'success');
+    setEditingPayment(null);
+    setToast(editingPayment ? 'Receipt amount adjusted. Outstanding balance updated.' : 'Payment recorded. Receipt is ready to print.', 'success');
   };
   const updateAdmissionStatus = async (student: Student, status: Status) => {
     try {
@@ -1057,6 +1248,83 @@ function App() {
     URL.revokeObjectURL(url);
     setToast('Student list exported.', 'success');
   };
+  const downloadStudentTemplate = () => {
+    const headers = ['first_name', 'last_name', 'dob', 'gender', 'class_name', 'parent_name', 'parent_phone', 'admission_year', 'section', 'address', 'parent_whatsapp_opt_in'];
+    const sample = ['Aarav', 'Sharma', '2018-04-02', 'male', '1', 'Parent Name', '9876543210', new Date().getFullYear(), 'A', 'School address', 'false'];
+    const csv = [headers, sample].map((row) => row.map((field) => `"${String(field).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'smartschool-student-onboarding-template.csv';
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+  const bulkOnboardStudents = async () => {
+    if (!bulkFile) {
+      setToast('Choose a CSV file to upload.');
+      return;
+    }
+    if (!bulkFile.name.toLowerCase().endsWith('.csv')) {
+      setToast('Bulk onboarding accepts CSV files only.');
+      return;
+    }
+    try {
+      const contents = await readTextFile(bulkFile);
+      const lines = contents.trim().split(/\r?\n/);
+      const headers = (lines[0] || '').replace(/^\uFEFF/, '').split(',').map((header) => header.trim().replace(/^"|"$/g, '').toLowerCase());
+      const required = ['first_name', 'last_name', 'dob', 'gender', 'class_name', 'parent_name', 'parent_phone', 'admission_year'];
+      const missing = required.filter((header) => !headers.includes(header));
+      if (missing.length) {
+        setToast(`CSV is missing required columns: ${missing.join(', ')}.`);
+        return;
+      }
+      if (lines.length < 2 || !lines.slice(1).some((line) => line.trim())) {
+        setToast('Add at least one student row to the CSV.');
+        return;
+      }
+      if (lines.length - 1 > 500) {
+        setToast('The CSV can contain at most 500 student rows.');
+        return;
+      }
+      setBulkUploading(true);
+      const response = await api.bulkOnboardStudents(bulkFile);
+      const created = recordsFrom(response, ['students']).map(mapStudent);
+      if (!created.length || created.some((student) => !student.id)) {
+        const refreshed = await loadSchoolData(workspaceRole === 'TENANT_ADMIN');
+        setData(refreshed);
+        setDirectoryStudents(null);
+      } else {
+        setData((current) => ({ ...current, students: [...created, ...current.students] }));
+        setDirectoryStudents((current) => current ? [...created, ...current] : null);
+      }
+      setBulkFile(null);
+      setModal(null);
+      setToast(`Bulk onboarding completed for ${created.length || lines.length - 1} student${(created.length || lines.length - 1) === 1 ? '' : 's'}.`, 'success');
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to bulk onboard students.');
+    } finally {
+      setBulkUploading(false);
+    }
+  };
+  const changePassword = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!passwordForm.current || passwordForm.next.length < 12) {
+      setToast('Enter your current password and a new password of at least 12 characters.');
+      return;
+    }
+    if (passwordForm.next !== passwordForm.confirm) {
+      setToast('The new password and confirmation do not match.');
+      return;
+    }
+    try {
+      await api.changePassword(passwordForm.current, passwordForm.next, workspaceRole === 'PLATFORM_ADMIN');
+      setPasswordForm({ current: '', next: '', confirm: '' });
+      setModal(null);
+      setToast('Password changed successfully.', 'success');
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to change the password.');
+    }
+  };
 
   if (signedIn && dataLoading) {
     return <main className="login-screen"><section className="login-card"><h1>Loading school workspace…</h1><p>Connecting to the SmartSchool API.</p></section></main>;
@@ -1090,10 +1358,23 @@ function App() {
             const role: WorkspaceRole = loginMode === 'platform'
               ? 'PLATFORM_ADMIN'
               : jwtTenantRole(result.token);
+            const loginResponse = asRecord(result);
+            const loginUser = asRecord(getValue(loginResponse, 'user', 'account', 'profile'));
+            const loginResponseName = asText(getValue(loginResponse, 'full_name', 'name', 'display_name', 'username')).trim()
+              || [asText(getValue(loginResponse, 'first_name', 'firstName')), asText(getValue(loginResponse, 'last_name', 'lastName'))].filter(Boolean).join(' ')
+              || asText(getValue(loginUser, 'full_name', 'name', 'display_name', 'username')).trim()
+              || [asText(getValue(loginUser, 'first_name', 'firstName')), asText(getValue(loginUser, 'last_name', 'lastName'))].filter(Boolean).join(' ');
+            const loggedInUserName = normalizeUserName(loginResponseName || jwtUserName(result.token) || loginEmail.trim());
             const loggedInTenantName = loginMode === 'tenant' ? asText(asRecord(result).tenant_name).trim() : '';
             const loggedInTenantAddress = loginMode === 'tenant' ? tenantAddressFromLogin(result) : '';
             setTenantName(loggedInTenantName);
             setTenantAddress(loggedInTenantAddress);
+            setUserName(loggedInUserName);
+            sessionStorage.removeItem(userNameKey);
+            localStorage.removeItem(userNameKey);
+            if (loggedInUserName) {
+              (rememberDevice ? localStorage : sessionStorage).setItem(userNameKey, loggedInUserName);
+            }
             sessionStorage.removeItem(tenantNameKey);
             localStorage.removeItem(tenantNameKey);
             sessionStorage.removeItem(tenantAddressKey);
@@ -1136,16 +1417,16 @@ function App() {
       {mobileNav && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
         <div className="brand"><div className="brand-mark">S<span>.</span></div><div><strong>smartschool</strong><small>ADMIN PORTAL</small></div></div>
-        <div className="school-switch"><div className="school-avatar">{workspaceRole === 'PLATFORM_ADMIN' ? 'P' : (tenantName || 'T').charAt(0).toUpperCase()}</div><div className="school-label"><strong>{workspaceRole === 'PLATFORM_ADMIN' ? 'Platform workspace' : tenantName || 'Tenant workspace'}</strong><span>{workspaceRole === 'PLATFORM_ADMIN' ? 'All tenants' : 'School workspace'}</span></div><Icon name="chevron" /></div>
+        <div className="school-switch"><div className="school-avatar">{workspaceRole !== 'PLATFORM_ADMIN' && schoolLogoUrl ? <img src={schoolLogoUrl} alt={`${tenantName || 'School'} logo`} onError={() => setSchoolLogoUrl('')} /> : workspaceRole === 'PLATFORM_ADMIN' ? 'P' : (tenantName || 'T').charAt(0).toUpperCase()}</div><div className="school-label"><strong>{workspaceRole === 'PLATFORM_ADMIN' ? 'Platform workspace' : tenantName || 'Tenant workspace'}</strong><span>{workspaceRole === 'PLATFORM_ADMIN' ? 'All tenants' : 'School workspace'}</span></div><Icon name="chevron" /></div>
         <div className="nav-caption">WORKSPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
           {((workspaceRole === 'PLATFORM_ADMIN'
             ? ['Tenants']
             : workspaceRole === 'TENANT_ADMIN'
-              ? ['Dashboard', 'Students', 'Class masters', 'Fee structures', 'Fee dues']
+              ? ['Dashboard', 'Students', 'Class masters', 'Fee structures', 'Fee dues', 'School profile', 'Announcements']
               : ['Dashboard', 'Students', 'Fee structures', 'Fee dues']) as Page[]).map((item) => (
             <button key={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => { setPage(item); setMobileNav(false); }}>
-              <Icon name={item === 'Dashboard' ? 'grid' : item === 'Students' || item === 'Tenants' || item === 'Class masters' ? 'users' : item === 'Fee structures' ? 'wallet' : 'receipt'} />
+              <Icon name={item === 'Dashboard' ? 'grid' : item === 'Students' || item === 'Tenants' || item === 'Class masters' || item === 'Announcements' ? 'users' : item === 'Fee structures' ? 'wallet' : item === 'School profile' ? 'file' : 'receipt'} />
               <span>{item}</span>
               {item === 'Students' && <span className="nav-count">{students.length}</span>}
               {item === 'Fee dues' && <span className="nav-count">{outstandingDues.length}</span>}
@@ -1154,7 +1435,8 @@ function App() {
           {workspaceRole === 'TENANT_ADMIN' && <button className="nav-item" onClick={() => setModal('tenant-admin')}><Icon name="users" /><span>Create tenant admin</span></button>}
         </nav>
         <div className="sidebar-bottom">
-          <button className="user-profile" onClick={() => { setAccessToken(''); localStorage.removeItem('smartschool-lite-role'); setSignedIn(false); setWorkspaceRole('TENANT_ADMIN'); setPage('Dashboard'); setLoginMode('tenant'); setData(loadData()); setApiSummary({ collected: null, pending: null }); }} aria-label="Sign out"><div className="avatar avatar-user">OM</div><span><strong>{workspaceRole === 'PLATFORM_ADMIN' ? 'Platform admin' : 'School admin'}</strong><small>Sign out</small></span><Icon name="arrow" /></button>
+          <button className="nav-item password-nav" onClick={() => { setPasswordForm({ current: '', next: '', confirm: '' }); setModal('password'); }}><Icon name="check" /><span>Change password</span></button>
+          <button className="user-profile" onClick={() => { setAccessToken(''); sessionStorage.removeItem(userNameKey); localStorage.removeItem(userNameKey); localStorage.removeItem('smartschool-lite-role'); setUserName(''); setSignedIn(false); setWorkspaceRole('TENANT_ADMIN'); setPage('Dashboard'); setLoginMode('tenant'); setData(loadData()); setApiSummary({ collected: null, pending: null }); }} aria-label="Sign out"><div className="avatar avatar-user">{profileInitials}</div><span><strong>{roleDisplayName(workspaceRole)}</strong><small>Sign out</small></span><Icon name="arrow" /></button>
         </div>
       </aside>
 
@@ -1162,12 +1444,13 @@ function App() {
         <header className="topbar">
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Icon name="menu" /></button>
           <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" /><strong>{page}</strong></div>
-          <div className="topbar-right"><span className="today-label"><Icon name="calendar" /> {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setToast('You’re all caught up!', 'success')}><Icon name="bell" /><i /></button><div className="topbar-divider" /><div className="avatar avatar-user top-avatar">OM</div></div>
+          <div className="topbar-right"><span className="today-label"><Icon name="calendar" /> {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setToast('You’re all caught up!', 'success')}><Icon name="bell" /><i /></button><div className="topbar-divider" /><div className="avatar avatar-user top-avatar">{profileInitials}</div></div>
         </header>
 
         <div className="content">
           {page === 'Dashboard' && <DashboardPage
             students={students}
+            userName={userName}
             totalCollected={totalCollected}
             totalPending={totalPending}
             onAddStudent={openNewStudent}
@@ -1185,6 +1468,7 @@ function App() {
             onStatusFilterChange={setStatusFilter}
             onExport={exportStudents}
             onAddStudent={openNewStudent}
+            onBulkOnboard={() => { setBulkFile(null); setModal('bulk'); }}
             onOpenStudent={(student) => { setSelectedStudent(student); setProfileTab('Profile'); setModal('profile'); }}
           />}
           {page === 'Class masters' && <ClassManagementPage
@@ -1241,10 +1525,27 @@ function App() {
             onSearchChange={setSearch}
             onClassFilterChange={setClassFilter}
             onDueFilterChange={setDueFilter}
-            onGenerateDues={generateDues}
+            onGenerateDues={() => {
+              const now = new Date();
+              const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+              setGenerationForm({
+                cycle: 'Monthly',
+                dueDate: `${today().slice(0, 7)}-${String(lastDay).padStart(2, '0')}`,
+                cycleLabel: `${now.toLocaleString('en-IN', { month: 'short' })}-${now.getFullYear()}`,
+              });
+              setModal('generate-dues');
+            }}
             onRecordPayment={openPayment}
             onOpenStudentFees={(student) => { setSelectedStudent(student); setProfileTab('Fees'); setModal('profile'); }}
           />}
+          {page === 'School profile' && <SchoolProfilePage
+            onNotify={notifyPage}
+            onUpdated={updateSchoolIdentity}
+            logoUrl={schoolLogoUrl}
+            signatureUrl={schoolSignatureUrl}
+            onBrandUpdate={refreshSchoolBrand}
+          />}
+          {page === 'Announcements' && <AnnouncementsPage classes={data.classes} onNotify={notifyPage} />}
           <footer className="page-footer"><span>© 2025 SmartSchool Lite</span><span>Made for schools, with care <b>♥</b></span></footer>
         </div>
       </main>
@@ -1260,6 +1561,12 @@ function App() {
           </div>
         </section>
       </div>}
+
+      {modal === 'password' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal tenant-modal" onSubmit={changePassword} role="dialog" aria-modal="true" aria-labelledby="password-modal-title"><div className="modal-heading"><div><span className="eyebrow">ACCOUNT SECURITY</span><h2 id="password-modal-title">Change password</h2><p>Use a unique password with at least 12 characters.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div><div className="form-grid"><label className="field-full">Current password<input type="password" autoComplete="current-password" value={passwordForm.current} onChange={(event) => setPasswordForm({ ...passwordForm, current: event.target.value })} required /></label><label>New password<input type="password" autoComplete="new-password" minLength={12} value={passwordForm.next} onChange={(event) => setPasswordForm({ ...passwordForm, next: event.target.value })} required /></label><label>Confirm new password<input type="password" autoComplete="new-password" minLength={12} value={passwordForm.confirm} onChange={(event) => setPasswordForm({ ...passwordForm, confirm: event.target.value })} required /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="check" /> Update password</button></div></form></div>}
+
+      {modal === 'bulk' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !bulkUploading) setModal(null); }}><form className="modal tenant-modal" onSubmit={(event) => { event.preventDefault(); void bulkOnboardStudents(); }} role="dialog" aria-modal="true" aria-labelledby="bulk-modal-title"><div className="modal-heading"><div><span className="eyebrow">SCHOOL DIRECTORY</span><h2 id="bulk-modal-title">Bulk student onboarding</h2><p>Upload a CSV with up to 500 student rows. Invalid batches are rejected by the API.</p></div><button type="button" className="icon-button" aria-label="Close" disabled={bulkUploading} onClick={() => setModal(null)}><Icon name="close" /></button></div><div className="bulk-upload-content"><p>Required columns: <code>first_name, last_name, dob, gender, class_name, parent_name, parent_phone, admission_year</code>. Optional: section, address, parent_whatsapp_opt_in. WhatsApp opt-in must be explicit.</p><label className="bulk-file-picker"><Icon name="upload" /><span>{bulkFile?.name || 'Choose a student CSV file'}</span><input type="file" accept=".csv,text/csv" onChange={(event) => setBulkFile(event.target.files?.[0] || null)} /></label><button type="button" className="text-button" onClick={downloadStudentTemplate}><Icon name="download" /> Download CSV template</button></div><div className="modal-footer"><button type="button" className="button button-secondary" disabled={bulkUploading} onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit" disabled={!bulkFile || bulkUploading}><Icon name="upload" />{bulkUploading ? 'Uploading…' : 'Upload and onboard'}</button></div></form></div>}
+
+      {modal === 'generate-dues' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal tenant-modal" onSubmit={(event) => { event.preventDefault(); void generateDues(generationForm.cycle, generationForm.dueDate, generationForm.cycleLabel); }} role="dialog" aria-modal="true" aria-labelledby="generate-dues-title"><div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="generate-dues-title">Generate fee dues</h2><p>Active individual student fees take precedence over class fees.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div><div className="form-grid"><label>Billing cycle<select value={generationForm.cycle} onChange={(event) => { const cycle = event.target.value as 'Monthly' | 'Term'; setGenerationForm({ ...generationForm, cycle, cycleLabel: cycle === 'Term' ? `Term 1 / ${new Date().getFullYear()}-${new Date().getFullYear() + 1}` : `${new Date().toLocaleString('en-IN', { month: 'short' })}-${new Date().getFullYear()}` }); }}><option>Monthly</option><option>Term</option></select></label><label>Due date<input type="date" value={generationForm.dueDate} onChange={(event) => setGenerationForm({ ...generationForm, dueDate: event.target.value })} required /></label>{generationForm.cycle === 'Term' && <label className="field-full">Term label<input value={generationForm.cycleLabel} onChange={(event) => setGenerationForm({ ...generationForm, cycleLabel: event.target.value })} placeholder="Term 1 / 2026-2027" required /></label>}</div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="calendar" /> Generate dues</button></div></form></div>}
 
       {modal === 'tenant' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal tenant-modal" onSubmit={createTenant} role="dialog" aria-modal="true" aria-labelledby="tenant-modal-title"><div className="modal-heading"><div><span className="eyebrow">TENANT MANAGEMENT</span><h2 id="tenant-modal-title">Create tenant</h2><p>Create a school tenant and its first administrator.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div><div className="form-grid"><label>Tenant name<input value={tenantForm.name} onChange={(event) => setTenantForm({ ...tenantForm, name: event.target.value })} placeholder="Example School" required /></label><label>Tenant email<input type="email" value={tenantForm.email} onChange={(event) => setTenantForm({ ...tenantForm, email: event.target.value })} placeholder="school@example.com" required /></label><label>Plan ID<input type="number" min="1" value={tenantForm.planId} onChange={(event) => setTenantForm({ ...tenantForm, planId: event.target.value })} required /></label><label>Admin email<input type="email" value={tenantForm.adminEmail} onChange={(event) => setTenantForm({ ...tenantForm, adminEmail: event.target.value })} placeholder="admin@example.com" required /></label><label className="field-full">Admin password<input type="password" value={tenantForm.adminPassword} onChange={(event) => setTenantForm({ ...tenantForm, adminPassword: event.target.value })} placeholder="Create a strong password" required /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="check" /> Create tenant</button></div></form></div>}
 
@@ -1331,10 +1638,12 @@ function App() {
 
       {modal === 'structure' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setModal(null); setEditingStructure(null); } }}>
         <form className="modal structure-modal" onSubmit={addStructure} role="dialog" aria-modal="true" aria-labelledby="structure-modal-title">
-          <div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="structure-modal-title">{editingStructure ? 'Edit fee structure' : 'New fee structure'}</h2><p>Map a fee structure to a class master.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => { setModal(null); setEditingStructure(null); }}><Icon name="close" /></button></div>
+          <div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="structure-modal-title">{editingStructure ? 'Edit fee structure' : newStructure.studentId ? 'Customize student fee' : 'New fee structure'}</h2><p>{newStructure.studentId ? `Set an individual fee for ${fullName(data.students.find((student) => student.id === newStructure.studentId) || selectedStudent || { firstName: 'the', lastName: 'student' } as Student)}. This takes precedence over the class fee.` : 'Map a fee structure to a class master.'}</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => { setModal(null); setEditingStructure(null); }}><Icon name="close" /></button></div>
           <div className="form-grid">
-            <label>Class master<select value={newStructure.classId} onChange={(event) => setNewStructure({ ...newStructure, classId: event.target.value })} required>{data.classes.map((classMaster) => <option key={classMaster.id} value={classMaster.id}>{classMaster.name}</option>)}</select></label>
-            <label>Billing cycle<select value={newStructure.cycle} onChange={(event) => setNewStructure({ ...newStructure, cycle: event.target.value })}><option>Monthly</option><option>Quarterly</option><option>Annual</option></select></label>
+            {newStructure.studentId
+              ? <label className="field-full">Student<select value={newStructure.studentId} disabled><option value={newStructure.studentId}>{fullName(data.students.find((student) => student.id === newStructure.studentId) || selectedStudent || { firstName: 'Selected', lastName: 'student' } as Student)}</option></select></label>
+              : <label>Class master<select value={newStructure.classId} onChange={(event) => setNewStructure({ ...newStructure, classId: event.target.value })} required>{data.classes.map((classMaster) => <option key={classMaster.id} value={classMaster.id}>{classMaster.name}</option>)}</select></label>}
+            <label>Billing cycle<select value={newStructure.cycle} onChange={(event) => setNewStructure({ ...newStructure, cycle: event.target.value })}><option>Monthly</option><option>Quarterly</option><option>Annual</option><option>Term</option></select></label>
             <label>Tuition fee <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.tuition} onChange={(event) => setNewStructure({ ...newStructure, tuition: event.target.value })} /></span></label>
             <label>Transport <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.transport} onChange={(event) => setNewStructure({ ...newStructure, transport: event.target.value })} /></span></label>
             <label>Activities <span className="input-prefix"><i>₹</i><input type="number" min="0" value={newStructure.activities} onChange={(event) => setNewStructure({ ...newStructure, activities: event.target.value })} /></span></label>
@@ -1342,7 +1651,8 @@ function App() {
           </div>
           <div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => { setModal(null); setEditingStructure(null); }}>Cancel</button><button className="button button-primary" type="submit"><Icon name="check" /> {editingStructure ? 'Save changes' : 'Save structure'}</button></div>
         </form>
-      </div>}      {modal === 'payment' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal payment-modal" onSubmit={submitPayment} role="dialog" aria-modal="true" aria-labelledby="payment-modal-title"><div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="payment-modal-title">Record a payment</h2><p>Save a payment and generate a receipt for this student.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div>{selectedStudent && <div className="payment-student"><span className={`avatar avatar-${selectedStudent.id}`}>{selectedStudent.photo}</span><span><strong>{fullName(selectedStudent)}</strong><small>{selectedStudent.admissionNo} · Class {selectedStudent.className}</small></span><span className="payment-balance">{money(data.dues.find((due) => due.id === paymentForm.dueId) ? dueBalance(data.dues.find((due) => due.id === paymentForm.dueId) as FeeDue) : 0)}<small>remaining</small></span></div>}<div className="form-grid"><label className="field-full">Fee due<select value={paymentForm.dueId} onChange={(event) => { const due = data.dues.find((item) => item.id === event.target.value); setPaymentForm({ ...paymentForm, dueId: event.target.value, amount: due ? String(dueBalance(due)) : '' }); const student = due ? studentFor(due.studentId) : null; setSelectedStudent(student || null); }} required>{data.dues.filter((due) => dueBalance(due) > 0).map((due) => { const student = studentFor(due.studentId); return student ? <option key={due.id} value={due.id}>{fullName(student)} · {due.cycle} · Balance {money(dueBalance(due))}</option> : null; })}</select></label><label>Amount received <span className="input-prefix"><i>₹</i><input type="number" min="1" max={data.dues.find((due) => due.id === paymentForm.dueId) ? dueBalance(data.dues.find((due) => due.id === paymentForm.dueId) as FeeDue) : undefined} value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} required /></span><small className="field-note">Partial payments are accepted.</small></label><label>Payment date<input type="date" value={paymentForm.date} onChange={(event) => setPaymentForm({ ...paymentForm, date: event.target.value })} required /></label><label>Payment mode<select value={paymentForm.mode} onChange={(event) => setPaymentForm({ ...paymentForm, mode: event.target.value })}><option>Cash</option><option>UPI</option><option>Bank transfer</option></select></label><label>Reference number <span className="optional">(optional)</span><input value={paymentForm.reference} onChange={(event) => setPaymentForm({ ...paymentForm, reference: event.target.value })} placeholder="Transaction ID" /></label><label className="field-full">Remarks <span className="optional">(optional)</span><input value={paymentForm.remarks} onChange={(event) => setPaymentForm({ ...paymentForm, remarks: event.target.value })} placeholder="Add a note about this payment" /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="receipt" /> Record & generate receipt</button></div></form></div>}
+      </div>}
+      {modal === 'payment' && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className="modal payment-modal" onSubmit={submitPayment} role="dialog" aria-modal="true" aria-labelledby="payment-modal-title"><div className="modal-heading"><div><span className="eyebrow">FEES & BILLING</span><h2 id="payment-modal-title">{editingPayment ? 'Adjust receipt amount' : 'Record a payment'}</h2><p>{editingPayment ? 'Update the collected amount. The outstanding balance will be recalculated.' : 'Save a payment and generate a receipt for this student.'}</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal(null)}><Icon name="close" /></button></div>{selectedStudent && <div className="payment-student"><span className={`avatar avatar-${selectedStudent.id}`}>{selectedStudent.photo}</span><span><strong>{fullName(selectedStudent)}</strong><small>{selectedStudent.admissionNo} · Class {selectedStudent.className}</small></span><span className="payment-balance">{money(paymentAmountLimit)}<small>{editingPayment ? 'maximum' : 'remaining'}</small></span></div>}<div className="form-grid"><label className="field-full">Fee due<select value={paymentForm.dueId} disabled={Boolean(editingPayment)} onChange={(event) => { const due = data.dues.find((item) => item.id === event.target.value); setPaymentForm({ ...paymentForm, dueId: event.target.value, amount: due ? String(dueBalance(due)) : '' }); const student = due ? studentFor(due.studentId) : null; setSelectedStudent(student || null); }} required>{data.dues.filter((due) => editingPayment ? due.id === paymentForm.dueId : dueBalance(due) > 0).map((due) => { const student = studentFor(due.studentId); return student ? <option key={due.id} value={due.id}>{fullName(student)} · {due.cycle} · Balance {money(dueBalance(due))}</option> : null; })}</select></label><label>Amount received <span className="input-prefix"><i>₹</i><input type="number" min="1" max={paymentAmountLimit} value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} required /></span><small className="field-note">{editingPayment ? 'The total payment cannot exceed the due.' : 'Partial payments are accepted.'}</small></label><label>Payment date<input type="date" value={paymentForm.date} onChange={(event) => setPaymentForm({ ...paymentForm, date: event.target.value })} required /></label><label>Payment mode<select value={paymentForm.mode} onChange={(event) => setPaymentForm({ ...paymentForm, mode: event.target.value })}><option>Cash</option><option>UPI</option><option>Bank transfer</option></select></label><label>Reference number <span className="optional">(optional)</span><input value={paymentForm.reference} onChange={(event) => setPaymentForm({ ...paymentForm, reference: event.target.value })} placeholder="Transaction ID" /></label><label className="field-full">Remarks <span className="optional">(optional)</span><input value={paymentForm.remarks} onChange={(event) => setPaymentForm({ ...paymentForm, remarks: event.target.value })} placeholder="Add a note about this payment" /></label></div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button className="button button-primary" type="submit"><Icon name="receipt" /> {editingPayment ? 'Update receipt' : 'Record & generate receipt'}</button></div></form></div>}
 
       {modal === 'receipt' && selectedReceipt && <PaymentReceipt
         tenantName={tenantName}
@@ -1352,6 +1662,10 @@ function App() {
         cycle={receiptDue?.cycle}
         components={receiptStructure?.components || []}
         amountInWords={numberToWords(selectedReceipt.amount)}
+        logoUrl={schoolLogoUrl}
+        signatureUrl={schoolSignatureUrl}
+        canAdjust={workspaceRole === 'TENANT_ADMIN'}
+        onAdjust={() => openPaymentEdit(selectedReceipt)}
         onClose={() => setModal(null)}
         onPrint={() => window.print()}
       />}
@@ -1369,7 +1683,7 @@ function App() {
               </div>;
             }) : selectedStudent.documents.length ? selectedStudent.documents.map((document, index) => <div className="profile-document" key={`${document}-${index}`}><span><Icon name="file" /></span><div><strong>{document}</strong><small>Uploaded with admission application</small></div><span className="document-ready"><Icon name="check" /> Ready</span></div>) : <div className="empty-documents"><Icon name="upload" /><strong>No documents uploaded yet</strong><small>Documents added during admission will appear here.</small></div>}
           </>}
-          {profileTab === 'Fees' && <><div className="fees-tab-top"><div><small>OUTSTANDING BALANCE</small><strong>{money(data.dues.filter((due) => due.studentId === selectedStudent.id).reduce((sum, due) => sum + dueBalance(due), 0))}</strong></div><button className="button button-primary" onClick={() => openPayment(selectedStudent)}><Icon name="plus" /> Record payment</button></div><div className="profile-section-title">Fee dues</div>{data.dues.filter((due) => due.studentId === selectedStudent.id).map((due) => <div className="profile-due-row" key={due.id}><span><strong>{due.cycle}</strong><small>Due {new Date(`${due.dueDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small></span><span><strong>{money(due.amount)}</strong><small>{money(dueBalance(due))} remaining</small></span><span className={`badge badge-${dueStatus(due).toLowerCase()}`}><i className="badge-dot" />{dueStatus(due)}</span></div>)}<div className="profile-section-title">Payment history</div>{data.payments.filter((payment) => payment.studentId === selectedStudent.id).map((payment) => <button className="profile-payment-row" key={payment.id} onClick={() => { setSelectedReceipt(payment); setModal('receipt'); }}><span className="payment-check"><Icon name="check" /></span><span><strong>{payment.receiptNo}</strong><small>{payment.mode} · {new Date(`${payment.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><strong>{money(payment.amount)}</strong><Icon name="chevron" /></button>)}</>}
+          {profileTab === 'Fees' && <><div className="fees-tab-top"><div><small>OUTSTANDING BALANCE</small><strong>{money(data.dues.filter((due) => due.studentId === selectedStudent.id).reduce((sum, due) => sum + dueBalance(due), 0))}</strong></div><div className="heading-actions"><button className="button button-secondary" onClick={() => openStudentFeeForm(selectedStudent)}><Icon name="plus" /> Customize fee</button><button className="button button-primary" onClick={() => openPayment(selectedStudent)}><Icon name="plus" /> Record payment</button></div></div><div className="profile-section-title">Student-specific fee schedules</div>{data.structures.filter((structure) => structure.studentId === selectedStudent.id).map((structure) => <div className="profile-due-row" key={structure.id}><span><strong>{structure.cycle} custom fee</strong><small>Effective {structure.effectiveFrom}</small></span><span><strong>{money(structure.components.reduce((sum, component) => sum + component.amount, 0))}</strong><small>{structure.components.map((component) => component.name).join(', ')}</small></span><button className="row-action" onClick={() => openStructureForm(structure)}>Edit fee</button></div>)}{!data.structures.some((structure) => structure.studentId === selectedStudent.id) && <p className="announcement-empty">No individual fee overrides. The class schedule will apply.</p>}<div className="profile-section-title">Fee dues</div>{data.dues.filter((due) => due.studentId === selectedStudent.id).map((due) => <div className="profile-due-row" key={due.id}><span><strong>{due.cycle}</strong><small>Due {new Date(`${due.dueDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small></span><span><strong>{money(due.amount)}</strong><small>{money(dueBalance(due))} remaining</small></span><span className={`badge badge-${dueStatus(due).toLowerCase()}`}><i className="badge-dot" />{dueStatus(due)}</span></div>)}<div className="profile-section-title">Payment history</div>{data.payments.filter((payment) => payment.studentId === selectedStudent.id).map((payment) => <button className="profile-payment-row" key={payment.id} onClick={() => { setSelectedReceipt(payment); setModal('receipt'); }}><span className="payment-check"><Icon name="check" /></span><span><strong>{payment.receiptNo}</strong><small>{payment.mode} · {new Date(`${payment.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><strong>{money(payment.amount)}</strong><Icon name="chevron" /></button>)}</>}
         </div><div className="profile-footer"><button className="button button-secondary" onClick={() => openStudentEdit(selectedStudent)}>Edit details</button>{selectedStudent.status !== 'Approved' && selectedStudent.status !== 'Rejected' ? <><button className="button button-secondary" onClick={() => updateAdmissionStatus(selectedStudent, 'Rejected')}>Reject application</button><button className="button button-primary" onClick={() => updateAdmissionStatus(selectedStudent, selectedStudent.status === 'Pending' ? 'Verified' : 'Approved')}><Icon name="check" /> {selectedStudent.status === 'Pending' ? 'Mark as verified' : 'Approve admission'}</button></> : <button className="button button-primary" onClick={() => setModal(null)}>Close profile</button>}</div></section></div>}
 
       {toast && <div className={`toast toast-${toastType}`} role="status" aria-live={toastType === 'error' ? 'assertive' : 'polite'}><span className={`toast-icon toast-icon-${toastType}`}><Icon name={toastType === 'success' ? 'check' : 'close'} /></span><strong className="toast-label">{toastType === 'success' ? 'SUCCESS' : 'ERROR'}</strong><span>{toast}</span><button aria-label="Dismiss notification" onClick={() => setToast('')}><Icon name="close" /></button></div>}

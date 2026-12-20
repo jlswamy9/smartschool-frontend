@@ -19,8 +19,8 @@ export default function FeeStructuresPage({ classes, structures, onAddStructure,
     <div className="section-intro"><span className="section-intro-icon"><Icon name="wallet" /></span><span><strong>{structures.length} active structures</strong><small>Effective for the 2025–26 academic year</small></span><span className="year-pill">2025–26 <Icon name="chevron" /></span></div>
     <div className="structure-grid">
       {structures.map((structure) => <article className="panel structure-card" key={structure.id}>
-        <div className="structure-top"><div className="class-tag">CLASS {structure.className}</div><button className="icon-button" aria-label={`Edit fee structure for class ${structure.className}`} onClick={() => onEditStructure(structure)}><Icon name="more" /></button></div>
-        <h2>Class {structure.className} fees</h2>
+        <div className="structure-top"><div className="class-tag">{structure.studentId ? 'INDIVIDUAL STUDENT' : `CLASS ${structure.className}`}</div><button className="icon-button" aria-label={`Edit fee structure for ${structure.studentId ? 'student' : `class ${structure.className}`}`} onClick={() => onEditStructure(structure)}><Icon name="more" /></button></div>
+        <h2>{structure.studentId ? `${structure.studentName || `Student ${structure.studentId}`} fees` : `Class ${structure.className} fees`}</h2>
         <p>{structure.cycle} billing · Effective {new Date(`${structure.effectiveFrom}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</p>
         <div className="structure-components">{structure.components.map((component) => <div key={component.name}><span>{component.name}</span><strong>{money(component.amount)}</strong></div>)}</div>
         <div className="structure-total"><span>Total per {structure.cycle.toLowerCase().replace(/ly$/, '')}</span><strong>{money(structure.components.reduce((sum, component) => sum + component.amount, 0))}</strong></div>

@@ -21,7 +21,11 @@ The frontend calls the API under `/v1/api`. Sign in with an account configured i
 - Students are loaded from the paginated student endpoint and searched/filtered through the API. Create and update admissions, verify/approve/reject status, upload files, inspect student details, and download documents use the collection’s student routes.
 - School admins manage class masters through the class CRUD endpoints. Fee structures are linked to class masters by `class_id`; the admission form displays the selected class’s active mapped fee, and due generation asks the API to select the active class fee for the requested billing cycle.
 - Fee structures are listed, created, and updated through the API. Fee dues are listed and generated for approved students one student at a time.
-- Payments are recorded against a due, student payment history is loaded from the due payment endpoint, and the receipt PDF can be downloaded from the backend.
+- Payments are recorded against a due and student payment history is loaded from the due payment endpoint. Receipt PDFs are rendered from the on-screen receipt, so downloaded and shared PDFs use the same layout; printing uses that same receipt view.
+- Student administrators can bulk onboard up to 500 students using the CSV template and `/students/bulk` endpoint. The upload validates required column names and leaves row validation and batch atomicity to the API.
+- Fee schedules support monthly, quarterly, annual, and term cycles. Student-specific fee structures are preferred over class schedules during due generation. An admin can adjust an existing receipt amount; the API recalculates the balance and the UI updates it from payment history.
+- School administrators can update the school profile and upload a PNG/JPEG school logo and authorized signature at exactly 100 × 100 pixels. Tenant-authenticated logo and signature content endpoints supply the images for the workspace and receipts.
+- Password changes use the tenant or platform endpoint for the authenticated user. School administrators can also queue WhatsApp announcements for all opted-in parents or a selected class and refresh delivery status.
 - The dashboard fee metrics use the fee summary endpoint; payment and due lists provide totals when the summary response does not include those values.
 
 The backend base URL defaults to `http://localhost:8080`. Restart the development server after changing `.env.local`.

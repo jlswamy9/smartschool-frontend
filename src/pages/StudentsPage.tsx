@@ -14,6 +14,7 @@ type Props = {
   onStatusFilterChange: (value: string) => void;
   onExport: () => void;
   onAddStudent: () => void;
+  onBulkOnboard: () => void;
   onOpenStudent: (student: Student) => void;
 };
 
@@ -28,10 +29,11 @@ export default function StudentsPage({
   onStatusFilterChange,
   onExport,
   onAddStudent,
+  onBulkOnboard,
   onOpenStudent,
 }: Props) {
   return <>
-    <div className="page-heading heading-with-action"><div><div className="eyebrow">SCHOOL DIRECTORY</div><h1>Students</h1><p>Manage your student records and admission applications.</p></div><div className="heading-actions"><button className="button button-secondary" onClick={onExport}><Icon name="download" /> Export</button><button className="button button-primary" onClick={onAddStudent}><Icon name="plus" /> Add student</button></div></div>
+    <div className="page-heading heading-with-action"><div><div className="eyebrow">SCHOOL DIRECTORY</div><h1>Students</h1><p>Manage your student records and admission applications.</p></div><div className="heading-actions"><button className="button button-secondary" onClick={onBulkOnboard}><Icon name="upload" /> Bulk onboarding</button><button className="button button-secondary" onClick={onExport}><Icon name="download" /> Export</button><button className="button button-primary" onClick={onAddStudent}><Icon name="plus" /> Add student</button></div></div>
     <section className="panel table-panel">
       <div className="table-toolbar">
         <div className="search-box"><Icon name="search" /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search by name, admission no..." aria-label="Search students" /></div>

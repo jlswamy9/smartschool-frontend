@@ -122,7 +122,27 @@ export const api = {
     request<void>(`/tenant/${idPath(tenantUniqueId)}`, { method: 'DELETE' }),
   createTenantAdmin: (email: string, password: string) =>
     request<unknown>('/auth/admins', { method: 'POST', ...json({ email, password }) }),
+  changePassword: (currentPassword: string, newPassword: string, platformAdmin = false) =>
+    request<unknown>(platformAdmin ? '/platform/auth/password' : '/auth/password', {
+      method: platformAdmin ? 'POST' : 'PUT',
+      ...json({ current_password: currentPassword, new_password: newPassword }),
+    }),
   createStaffUser: (email: string, password: string, role: string) => request('/auth/users', { method: 'POST', ...json({ email, password, role }) }),
+  bulkOnboardStudents: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<unknown>('/students/bulk', { method: 'POST', body: form });
+  },
+  getSchoolProfile: () => request<unknown>('/school/profile'),
+  updateSchoolProfile: (profile: Record<string, unknown>) =>
+    request<unknown>('/school/profile', { method: 'PUT', ...json(profile) }),
+  uploadSchoolAsset: (asset: 'logo' | 'signature', file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<unknown>(`/school/profile/${asset}`, { method: 'POST', body: form });
+  },
+  getSchoolAssetContent: (asset: 'logo' | 'signature') =>
+    request<Blob | undefined>(`/school/profile/${asset}/content`),
   listStudents: (query: { q?: string; className?: string; status?: string; page?: number; size?: number } = {}) => {
     const params = new URLSearchParams();
     if (query.q) params.set('q', query.q);
@@ -150,9 +170,11 @@ export const api = {
   createClass: (className: string) => request<unknown>('/classes', { method: 'POST', ...json({ class_name: className }) }),
   updateClass: (id: string, className: string) => request<unknown>(`/classes/${idPath(id)}`, { method: 'PUT', ...json({ class_name: className }) }),
   deleteClass: (id: string) => request<void>(`/classes/${idPath(id)}`, { method: 'DELETE' }),
-  listFeeStructures: (className?: string) => {
+  listFeeStructures: (query: string | { className?: string; studentId?: string } = {}) => {
     const params = new URLSearchParams();
-    if (className) params.set('class', className);
+    const filters: { className?: string; studentId?: string } = typeof query === 'string' ? { className: query } : query;
+    if (filters.className) params.set('class', filters.className);
+    if (filters.studentId) params.set('student_id', filters.studentId);
     const search = params.toString();
     return request<unknown>(`/fees/structures${search ? `?${search}` : ''}`);
   },
@@ -177,4 +199,14 @@ export const api = {
     const params = new URLSearchParams({ from, to });
     return request<unknown>(`/dashboard/fees-summary?${params.toString()}`);
   },
+  listAnnouncements: (query: { page?: number; size?: number } = {}) => {
+    const params = new URLSearchParams({
+      page: String(query.page ?? 1),
+      size: String(query.size ?? 20),
+    });
+    return request<unknown>(`/announcements?${params.toString()}`);
+  },
+  createAnnouncement: (announcement: Record<string, unknown>) =>
+    request<unknown>('/announcements', { method: 'POST', ...json(announcement) }),
+  getAnnouncement: (id: string) => request<unknown>(`/announcements/${idPath(id)}`),
 };
