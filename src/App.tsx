@@ -500,6 +500,26 @@ function App() {
     return () => { active = false; };
   }, [signedIn, workspaceRole, setToast]);
   useEffect(() => {
+    if (!signedIn || workspaceRole === 'PLATFORM_ADMIN') return;
+    let active = true;
+    api.getSchoolProfile().then((value) => {
+      if (!active) return;
+      const profile = recordFrom(value, 'school', 'profile');
+      updateSchoolIdentity(
+        asText(getValue(profile, 'tenant_name', 'name')),
+        tenantAddressFromLogin(profile),
+      );
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setToast(error instanceof Error ? error.message : 'Unable to load the school profile.');
+      if (error instanceof ApiError && error.status === 401) {
+        setAccessToken('');
+        setSignedIn(false);
+      }
+    });
+    return () => { active = false; };
+  }, [signedIn, workspaceRole, setToast, updateSchoolIdentity]);
+  useEffect(() => {
     if (!signedIn || workspaceRole === 'PLATFORM_ADMIN') {
       updateSchoolBrand('logo', '');
       updateSchoolBrand('signature', '');

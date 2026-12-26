@@ -115,12 +115,12 @@ test('authenticates and loads school data from the configured API', async () => 
   expect(studentRequest?.[1]?.cache).toBe('no-store');
 });
 
-test('defaults API requests to the current hosting origin', async () => {
+test('defaults API requests to localhost:8080', async () => {
   setAccessToken('tenant-token');
 
   await api.listTenantPlans();
 
-  expect(String(fetchMock.mock.calls[0][0])).toBe(`${window.location.origin}/v1/api/tenant/plans`);
+  expect(String(fetchMock.mock.calls[0][0])).toBe('http://localhost:8080/v1/api/tenant/plans');
 });
 
 test('uses the signed-in user name for the dashboard greeting and profile initials', async () => {
@@ -182,6 +182,12 @@ test('uses the Postman contracts for account, school profile, bulk, and announce
     const request = callFor(path, 'POST');
     expect(request?.[1]?.body).toBeInstanceOf(FormData);
     expect(new Headers(request?.[1]?.headers).has('Content-Type')).toBe(false);
+  }
+  const bulkBody = callFor('/students/bulk', 'POST')?.[1]?.body;
+  expect(bulkBody).toBeInstanceOf(FormData);
+  if (bulkBody instanceof FormData) {
+    expect(bulkBody.get('file')).toBe(csv);
+    expect(bulkBody.get('upload')).toBeNull();
   }
   for (const path of ['/school/profile/logo/content', '/school/profile/signature/content']) {
     const request = callFor(path);
@@ -597,7 +603,12 @@ test('records payments through the API and shows the returned receipt', async ()
     if (url.endsWith('/auth/login')) return Promise.resolve(response({
       token: 'test-token',
       tenant_name: 'Northwood School',
-      tenant_address: '123 Campus Way, Springfield, IL',
+    }));
+    if (url.endsWith('/school/profile')) return Promise.resolve(response({
+      name: 'Northwood School',
+      address_line1: '123 Campus Way',
+      city: 'Springfield',
+      state: 'IL',
     }));
     if (url.endsWith('/school/profile/logo/content')) return Promise.resolve(blobResponse(new Blob(['logo'], { type: 'image/png' })));
     if (url.endsWith('/school/profile/signature/content')) return Promise.resolve(response({ message: 'Asset not uploaded' }, 404));

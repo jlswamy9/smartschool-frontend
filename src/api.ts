@@ -1,4 +1,4 @@
-const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || window.location.origin).replace(/\/+$/, '');
+const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '');
 const API_ROOT = `${API_BASE_URL}/v1/api`;
 const TOKEN_KEY = 'smartschool-lite-token';
 
@@ -131,7 +131,7 @@ export const api = {
   bulkOnboardStudents: (file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return request<unknown>('/students/bulk', { method: 'POST', body: form });
+    return request<unknown[]>('/students/bulk', { method: 'POST', body: form });
   },
   getSchoolProfile: () => request<unknown>('/school/profile'),
   updateSchoolProfile: (profile: Record<string, unknown>) =>

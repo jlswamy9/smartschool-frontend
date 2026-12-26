@@ -5,7 +5,7 @@ A mobile-first school administration frontend for student onboarding and fee col
 ## Run locally
 
 1. Copy `.env.example` to `.env.local`.
-2. The API defaults to the current hosting origin. Set `REACT_APP_API_BASE_URL` only when the backend is hosted on a different origin.
+2. The API defaults to `http://localhost:8080`. Set `REACT_APP_API_BASE_URL` to use a different backend host.
 3. Start the frontend:
 
    ```bash
@@ -28,7 +28,7 @@ The frontend calls the API under `/v1/api`. Sign in with an account configured i
 - Password changes use the tenant or platform endpoint for the authenticated user. School administrators can also queue WhatsApp announcements for all opted-in parents or a selected class and refresh delivery status.
 - The dashboard fee metrics use the fee summary endpoint; payment and due lists provide totals when the summary response does not include those values.
 
-The backend base URL defaults to the current hosting origin. Restart the development server after changing `.env.local`.
+The backend base URL defaults to `http://localhost:8080`. Restart the development server after changing `.env.local`.
 
 ## Validate
 
