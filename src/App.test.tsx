@@ -115,6 +115,14 @@ test('authenticates and loads school data from the configured API', async () => 
   expect(studentRequest?.[1]?.cache).toBe('no-store');
 });
 
+test('defaults API requests to the current hosting origin', async () => {
+  setAccessToken('tenant-token');
+
+  await api.listTenantPlans();
+
+  expect(String(fetchMock.mock.calls[0][0])).toBe(`${window.location.origin}/v1/api/tenant/plans`);
+});
+
 test('uses the signed-in user name for the dashboard greeting and profile initials', async () => {
   const defaultFetch = fetchMock.getMockImplementation();
   fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {

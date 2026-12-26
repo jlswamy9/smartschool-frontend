@@ -1,4 +1,4 @@
-const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '');
+const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || window.location.origin).replace(/\/+$/, '');
 const API_ROOT = `${API_BASE_URL}/v1/api`;
 const TOKEN_KEY = 'smartschool-lite-token';
 
